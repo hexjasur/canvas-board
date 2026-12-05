@@ -5,8 +5,8 @@ Next.js 16 (App Router) + React 19 + TypeScript. Only runtime dep besides React:
 
 ## Run (Windows / any OS)
 
-1. Put this folder **inside** `Kodirova/` (next to `data/`, `scripts/`). It scans its parent folder.
-   Or point anywhere: PowerShell `$env:MEDIA_ROOT="D:\Kodirova"` · bash `MEDIA_ROOT=/path npm run dev`
+1. Put this folder **inside** `ImagesFolder/` (next to `data/`, `scripts/`). It scans its parent folder.
+   Or point anywhere: PowerShell `$env:MEDIA_ROOT="D:\ImagesFolder"` · bash `MEDIA_ROOT=/path npm run dev`
 2. `npm install`
 3. `npm run dev` → http://localhost:4321
 
@@ -17,8 +17,9 @@ Ignored folders (`.git`, `cache`, `saves`, `libs`, `gui`, …) are listed in `bo
 
 | | |
 |---|---|
-| drag background / wheel | pan (inertia) / zoom to cursor |
-| drag a tile | move it, edges auto-scroll; positions are saved |
+| right-drag anywhere / wheel | pan (inertia) / zoom to cursor |
+| left-drag a tile | move it, edges auto-scroll; positions are saved |
+| left-click background | clear selection |
 | drag tile onto a tab | add to that tab; onto **+** = new tab; tile flies back |
 | shift+click / shift+drag | multi-select / marquee (drag the whole group) |
 | double-click, Enter | viewer (← → Esc) |

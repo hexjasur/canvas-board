@@ -108,7 +108,8 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
   const scene = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const cardEls = useRef<(HTMLDivElement | null)[]>([]);
-  const st = useRef({ rx: 0, ry: 0, ty: 0, e: 0, eT: 0, vry: 0, drag: false, moved: 0, px: 0, py: 0, mx: 0, my: 0 });
+  const st = useRef({ rx: 0, ry: 0, x: 0, ty: 0, e: 0, eT: 0, vry: 0, drag: false, moved: 0, px: 0, py: 0, mx: 0, my: 0 });
+  const keys = useRef(new Set<string>());
   const autoRef = useRef(auto);
   autoRef.current = auto;
   const cfgRef = useRef(cfg);
@@ -121,6 +122,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
     const s = st.current;
     s.rx = cfg.rx;
     s.ry = 0;
+    s.x = 0;
     s.ty = 0;
     s.e = s.eT = cfg.e;
     s.vry = 0;
@@ -129,11 +131,21 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
   // render loop writes straight to the DOM
   useEffect(() => {
     let raf = 0;
-    const tick = () => {
+    let previousTime = 0;
+    const tick = (time: number) => {
       const s = st.current;
       const c = cfgRef.current;
       const cloud = modeRef.current === 'cloud';
+      const step = previousTime ? Math.min(time - previousTime, 50) * 0.54 : 0;
+      previousTime = time;
       s.e += (s.eT - s.e) * 0.12;
+      if (cloud) {
+        const pressed = keys.current;
+        if (pressed.has('KeyA')) s.x = clamp(s.x - step, -1800, 1800);
+        if (pressed.has('KeyD')) s.x = clamp(s.x + step, -1800, 1800);
+        if (pressed.has('KeyW')) s.eT = clamp(s.eT - step, c.eMin, c.eMax);
+        if (pressed.has('KeyS')) s.eT = clamp(s.eT + step, c.eMin, c.eMax);
+      }
       if (!s.drag) {
         if (!cloud) {
           if (autoRef.current && Math.abs(s.vry) < 0.02) s.ry += 0.08;
@@ -147,7 +159,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
         ry = s.mx * 14 + s.ry;
         rx = -s.my * 10 + s.rx;
       }
-      if (stage.current) stage.current.style.transform = `translateZ(${P - s.e}px) translateY(${s.ty}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+      if (stage.current) stage.current.style.transform = `translate3d(${-s.x}px,${s.ty}px,${P - s.e}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
       if (cloud) {
         const els = cardEls.current;
         for (let i = 0; i < c.cards.length; i++) {
@@ -164,6 +176,29 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  useEffect(() => {
+    keys.current.clear();
+    if (mode !== 'cloud') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.tagName === 'SELECT');
+      if (typing || e.altKey || e.ctrlKey || e.metaKey || !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return;
+      e.preventDefault();
+      keys.current.add(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent) => keys.current.delete(e.code);
+    const clearKeys = () => keys.current.clear();
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearKeys);
+    return () => {
+      keys.current.clear();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearKeys);
+    };
+  }, [mode]);
 
   // reset opacity when leaving cloud
   useEffect(() => {
@@ -222,7 +257,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
 
   return (
     <div className={`g3d${blur ? ' blur' : ''}`}>
-      <div ref={scene} className="scene" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      <div ref={scene} className="scene" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()}>
         <div ref={stage} className="stage">
           {cfg.cards.map((c, i) => (
             <div
@@ -267,7 +302,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
           Auto-rotate
         </button>
         <span className="hint">
-          {list.length}/{items.length} · drag to look · wheel to fly · click to open
+          {list.length}/{items.length} · drag to look · wheel to fly{mode === 'cloud' ? ' · WASD to move' : ''} · click to open
         </span>
       </div>
     </div>

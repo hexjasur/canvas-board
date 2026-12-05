@@ -428,9 +428,10 @@ export default function Board() {
           <div onClick={(e) => e.stopPropagation()}>
             <h3>Shortcuts</h3>
             <dl>
-              <dt>drag background</dt><dd>pan (with inertia)</dd>
+              <dt>right-drag</dt><dd>pan anywhere (with inertia)</dd>
+              <dt>left-drag a tile</dt><dd>move it (edges auto-scroll)</dd>
+              <dt>left-click background</dt><dd>clear selection</dd>
               <dt>wheel / pinch</dt><dd>zoom to cursor</dd>
-              <dt>drag a tile</dt><dd>move it (edges auto-scroll)</dd>
               <dt>drop tile on a tab</dt><dd>add to tab · drop on “+” = new tab</dd>
               <dt>shift + click / drag</dt><dd>multi-select / marquee</dd>
               <dt>double-click · Enter</dt><dd>open viewer (← → to browse)</dd>

@@ -4,8 +4,8 @@ import path from 'node:path';
  * Server-side config. Edit here, or override the root with the MEDIA_ROOT env var.
  *
  * Default root = parent folder of canvas-board/, i.e. drop this folder INSIDE your
- * Kodirova/ project and it scans everything around it. To point elsewhere:
- *   Windows (PowerShell):  $env:MEDIA_ROOT="D:\Kodirova"; npm run dev
+ * ImagesFolder/ project and it scans everything around it. To point elsewhere:
+ *   Windows (PowerShell):  $env:MEDIA_ROOT="D:\ImagesFolder"; npm run dev
  */
 const config = {
   root: process.env.MEDIA_ROOT

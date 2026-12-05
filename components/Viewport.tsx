@@ -96,7 +96,7 @@ const TileView = memo(
 /* ---------------------------------------------------------------- gestures */
 
 type Gesture =
-  | { kind: 'pan'; id: number; sx: number; sy: number; lx: number; ly: number; moved: boolean; samples: { t: number; x: number; y: number }[] }
+  | { kind: 'pan'; id: number; sx: number; sy: number; lx: number; ly: number; moved: boolean; clearOnClick: boolean; samples: { t: number; x: number; y: number }[] }
   | { kind: 'marquee'; id: number; sx: number; sy: number; base: string[] }
   | DragG;
 
@@ -343,11 +343,11 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
 
   /* ---- pointer handlers ---- */
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (gs.current || (e.button !== 0 && e.button !== 1)) return;
+    if (gs.current || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return;
     const vp = vpEl.current!;
     cam.cancelMotion();
-    if (e.button === 1) e.preventDefault();
-    const panBtn = e.button === 1 || space.current;
+    if (e.button === 1 || e.button === 2) e.preventDefault();
+    const panBtn = e.button === 1 || e.button === 2 || space.current;
     const tileEl = (e.target as HTMLElement).closest<HTMLElement>('[data-tile]');
     vp.setPointerCapture(e.pointerId);
 
@@ -386,9 +386,11 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
     } else if (!panBtn && e.shiftKey) {
       const r = vp.getBoundingClientRect();
       gs.current = { kind: 'marquee', id: e.pointerId, sx: e.clientX - r.left, sy: e.clientY - r.top, base: [...selRef.current] };
+    } else if (!panBtn) {
+      propsRef.current.onSelect([]);
     } else {
       vp.classList.add('panning');
-      gs.current = { kind: 'pan', id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, samples: [{ t: performance.now(), x: e.clientX, y: e.clientY }] };
+      gs.current = { kind: 'pan', id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, clearOnClick: e.button !== 2, samples: [{ t: performance.now(), x: e.clientX, y: e.clientY }] };
     }
   };
 
@@ -447,7 +449,7 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
     }
     vp.classList.remove('panning');
     if (g.kind === 'pan') {
-      if (!g.moved) propsRef.current.onSelect([]);
+      if (!g.moved && g.clearOnClick) propsRef.current.onSelect([]);
       else {
         const a = g.samples[0];
         const b = g.samples[g.samples.length - 1];

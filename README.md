@@ -1,35 +1,136 @@
-# canvas-board
+<p align="center">
+  <img src="assets/logo.svg" width="112" alt="canvas-board logo">
+</p>
 
-Infinite canvas for browsing every image/video in your project folder.
-Next.js 16 (App Router) + React 19 + TypeScript. Only runtime dep besides React: `sharp` (thumbnails).
+<h1 align="center">canvas-board</h1>
 
-## Run (Windows / any OS)
+<p align="center">
+  An infinite canvas for browsing every image and video in a project folder.<br>
+  Pan, zoom, drag things around, sort them into tabs, or fly through them in 3D.
+</p>
 
-1. Put this folder **inside** `ImagesFolder/` (next to `data/`, `scripts/`). It scans its parent folder.
-   Or point anywhere: PowerShell `$env:MEDIA_ROOT="D:\ImagesFolder"` · bash `MEDIA_ROOT=/path npm run dev`
-2. `npm install`
-3. `npm run dev` → http://localhost:4321
+<p align="center">
+  <a href="https://github.com/hexjasur/canvas-board/actions/workflows/ci.yml"><img src="https://github.com/hexjasur/canvas-board/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs" alt="Next.js 16">
+  <img src="https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white" alt="TypeScript">
+</p>
 
-First open generates thumbnails on demand into `.canvas-board/thumbs` (a few seconds for big PNGs; instant afterwards).
-Ignored folders (`.git`, `cache`, `saves`, `libs`, `gui`, …) are listed in `board.config.ts`.
+<p align="center">
+  <img src="docs/overview.webp" alt="Folders laid out as clusters on the infinite canvas" width="880">
+</p>
 
-## Use
+## Features
 
-| | |
+- **Infinite canvas.** Drag the background to pan (with inertia), wheel or pinch to zoom toward the cursor. Only tiles near the viewport are rendered and thumbnail size follows zoom, so thousands of files stay smooth.
+- **Folders become clusters.** Every folder is laid out as its own labelled group. `G` switches to *Flow*, one big newest-first stream. A folder tree and a minimap help you jump around.
+- **Move things.** Press and hold a tile and it lifts, then drag it anywhere. Edges auto-scroll, positions are saved. Shift-click or shift-drag selects several and moves them together.
+- **Tabs.** Drop a tile on a tab to add it, drop it on **+** to start a new tab. Double-click a tab to rename it.
+- **3D gallery.** Sphere, Helix, Wall and Cloud modes show the current tab or the whole board. Drag to look, wheel to fly, click to open.
+- **Viewer.** Double-click or Enter opens the original file with arrow-key browsing. Videos preview on hover.
+- **Search and filters.** Filter by name, folder, or images/videos. Hide folders from the sidebar.
+- **Privacy blur.** `B` blurs all thumbnails; hovering a tile reveals it.
+- **Demo mode.** With no media on disk it fills itself with generated gradient templates, so a fresh clone never looks empty.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/cluster.webp" alt="Zoomed into one folder cluster"><br><sub><b>Zoom into a folder</b> — thumbnails sharpen as you get closer.</sub></td>
+    <td width="50%"><img src="docs/drag-to-tab.webp" alt="Dragging a tile onto the + tab"><br><sub><b>Drag onto a tab</b> — the tile lifts and the tab lights up.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/tabs.webp" alt="A tab holding the dropped tiles"><br><sub><b>Tabs</b> — each one has its own layout and camera.</sub></td>
+    <td width="50%"><img src="docs/3d-sphere.webp" alt="3D sphere gallery"><br><sub><b>3D sphere</b> — stand inside your archive.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/3d-helix.webp" alt="3D helix gallery"><br><sub><b>Helix</b></sub></td>
+    <td width="50%"><img src="docs/3d-cloud.webp" alt="3D cloud gallery"><br><sub><b>Cloud</b> — fly through with the wheel.</sub></td>
+  </tr>
+</table>
+
+## Quick start
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+```
+
+The board scans `MEDIA_ROOT`. By default that is the **parent** of this folder, so you can drop `canvas-board/` straight into the project you want to browse. To point somewhere else:
+
+```bash
+# macOS / Linux
+MEDIA_ROOT=/path/to/your/media npm run dev
+
+# Windows (PowerShell)
+$env:MEDIA_ROOT="D:\Kodirova"; npm run dev
+```
+
+The first time a file is shown, a thumbnail is generated into `.canvas-board/thumbs` (a few seconds for very large PNGs, instant afterwards). Press **↻** in the header after adding files.
+
+### Production
+
+```bash
+npm run build
+npm run start      # honours PORT
+```
+
+### Docker
+
+```bash
+docker build -t canvas-board .
+docker run -p 3000:3000 -v "$PWD/media:/app/media" canvas-board
+```
+
+The image scans `/app/media`. Container filesystems are ephemeral, so mount a volume if you want tabs and positions (`.canvas-board/state.json`) to survive restarts. A health check is served at `/api/health`.
+
+## Keyboard and mouse
+
+| Input | Action |
 |---|---|
-| right-drag anywhere / wheel | pan (inertia) / zoom to cursor |
-| left-drag a tile | move it, edges auto-scroll; positions are saved |
-| left-click background | clear selection |
-| drag tile onto a tab | add to that tab; onto **+** = new tab; tile flies back |
-| shift+click / shift+drag | multi-select / marquee (drag the whole group) |
-| double-click, Enter | viewer (← → Esc) |
-| `F` fit · `G` folders/flow · `3` 3D · `B` blur · `/` search · `?` all keys | |
+| drag background · wheel / pinch | pan with inertia · zoom to cursor |
+| drag a tile | move it, edges auto-scroll |
+| drop a tile on a tab · on **+** | add to that tab · create a new tab |
+| shift + click · shift + drag | multi-select · marquee |
+| double-click · `Enter` | open the viewer (`←` `→` `Esc`) |
+| `Space` + drag · middle button | pan even when starting on a tile |
+| `F` · `0` · `+` `-` | fit all · 100% · zoom |
+| `G` | layout: folders / flow |
+| `3` | 2D ⇄ 3D |
+| `B` | blur thumbnails |
+| `/` | search |
+| `Ctrl+A` · `Esc` · `Del` | select all · clear · remove from tab |
+| `Alt+1…9` | switch tab |
+| `?` | show all shortcuts |
 
-3D mode (Sphere / Helix / Wall / Cloud) shows the current tab or the whole board; Shuffle picks another random set.
-State (tabs, positions, camera) lives in `.canvas-board/state.json` (+ localStorage fallback).
+## Configuration
+
+Everything server-side lives in [`board.config.ts`](board.config.ts):
+
+| Option | Meaning |
+|---|---|
+| `root` | folder to scan (`MEDIA_ROOT` env overrides) |
+| `ignoreDirs` | directory names skipped everywhere (`node_modules`, `.git`, `cache`, `gui`, …) |
+| `imageExt`, `videoExt` | file types that appear on the board |
+| `maxFiles` | safety cap for the scan |
+
+State (tabs, positions, camera, layout) is stored in `.canvas-board/state.json`, mirrored to `localStorage` as a fallback.
 
 ## Demo mode
 
-If the media root contains no images (fresh clone, empty hosted container), the board shows ~100 generated gradient
-template tiles (Aurora / Dusk / Neon / Ocean / Ember) and a `DEMO` pill in the header, so it never looks empty.
-Drop real files under `MEDIA_ROOT` and press ↻ — demo mode switches itself off. Code: `lib/demo.ts`.
+If the media root contains no images, the board shows about 100 generated gradient templates (Aurora, Dusk, Neon, Ocean, Ember) and a `DEMO` pill in the header. Add real files under `MEDIA_ROOT` and press ↻; demo mode switches itself off. The generator is [`lib/demo.ts`](lib/demo.ts).
+
+## How it works
+
+The camera is a plain object that writes `transform` straight to the DOM, so panning never triggers a React render. Tiles are culled against the viewport and given a level of detail from their on-screen size. Server routes scan the folder, stream originals with HTTP Range support, and cache `sharp` thumbnails on disk. See [ARCHITECTURE.md](ARCHITECTURE.md) for the file-by-file tour.
+
+## Development
+
+```bash
+npm run typecheck
+npm run build
+npm run start &
+npm run smoke      # health, media, thumbnails, path-traversal guard
+```
+
+[CI](.github/workflows/ci.yml) runs the same checks on every push and pull request, and also builds the Docker image and smoke-tests the running container.
+
+The logo lives in [`assets/logo.svg`](assets/logo.svg) and doubles as the favicon (`app/icon.svg`).

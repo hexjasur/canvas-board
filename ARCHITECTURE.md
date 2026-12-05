@@ -6,6 +6,8 @@
 - `GET /api/thumb?p=&w=256|640|1280` — cached webp, max 4 parallel sharp jobs.
 - `GET/POST /api/state` — persisted UI state (`Persisted` in `lib/types.ts`).
 
+- `lib/demo.ts` — when the scan finds nothing, `/api/media` returns generated gradient SVG tiles (`__demo__/…` ids) and `/api/thumb` + `/api/file` serve them from memory.
+
 **Client**
 - `lib/camera.ts` — camera is a plain object, NOT React state. Writes `transform` on the world div directly (60fps, no re-render). Screen = world·z + (x,y). Has smooth wheel zoom, flyTo, fling, fit.
 - `lib/layout.ts` — pure functions: `layoutFolders` (masonry per folder + shelf packing), `layoutFlow`, `layoutTab`. Manual positions are `overrides[boardKey][id]` layered on top.

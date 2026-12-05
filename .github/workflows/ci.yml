@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck, build, smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+        env:
+          MEDIA_ROOT: ${{ runner.temp }}/empty-media
+
+      - name: Smoke test (empty media root -> demo mode)
+        run: |
+          mkdir -p "$RUNNER_TEMP/empty-media"
+          MEDIA_ROOT="$RUNNER_TEMP/empty-media" npm run start -- -p 3000 > server.log 2>&1 &
+          BASE_URL=http://localhost:3000 npm run smoke || { echo '--- server.log ---'; cat server.log; exit 1; }
+
+  docker:
+    name: Docker image builds and serves
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build image
+        run: docker build -t canvas-board .
+
+      - name: Run container and smoke test
+        run: |
+          docker run -d --name cb -p 3000:3000 canvas-board
+          BASE_URL=http://localhost:3000 node scripts/smoke.mjs || { docker logs cb; exit 1; }

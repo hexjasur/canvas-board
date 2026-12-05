@@ -1,0 +1,275 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { clamp } from '@/lib/layout';
+import type { MediaItem } from '@/lib/types';
+import { thumbUrl } from '@/lib/urls';
+
+type Mode3D = 'sphere' | 'helix' | 'wall' | 'cloud';
+const MODES: { id: Mode3D; label: string }[] = [
+  { id: 'sphere', label: 'Sphere' },
+  { id: 'helix', label: 'Helix' },
+  { id: 'wall', label: 'Wall' },
+  { id: 'cloud', label: 'Cloud' },
+];
+const P = 800; // CSS perspective px. Eye sits at z=P; we express camera as "e" = eye z relative to stage origin.
+
+type Card = { item: MediaItem; w: number; h: number; t: string; z: number };
+type Cfg = { cards: Card[]; e: number; eMin: number; eMax: number; ty: number; tyLim: number; rx: number; back: boolean };
+
+const seeded = (i: number) => {
+  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+function mulberry(a: number) {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const ratio = (it: MediaItem) => clamp(it.w > 0 && it.h > 0 ? it.h / it.w : 0.75, 0.5, 1.8);
+/** fit the card inside a `box`x`box` cell, keeping aspect (so neighbours never intersect) */
+const fit = (it: MediaItem, box: number) => {
+  const r = clamp(ratio(it), 0.66, 1.5);
+  return r >= 1 ? { w: box / r, h: box } : { w: box, h: box * r };
+};
+
+function build(mode: Mode3D, list: MediaItem[]): Cfg {
+  const n = list.length;
+  const base = { ty: 0, tyLim: 0, rx: 0, back: false };
+  if (mode === 'sphere') {
+    const R = clamp(380 + n * 2.2, 560, 1100);
+    const box = clamp(Math.sqrt((4 * Math.PI * R * R) / n) * 0.74, 60, 240);
+    const cards = list.map((item, i) => {
+      const lat = Math.asin(1 - (2 * (i + 0.5)) / n);
+      const lon = i * 2.399963;
+      return { item, ...fit(item, box), z: 0, t: `rotateY(${lon}rad) rotateX(${lat}rad) translateZ(${-R}px)` };
+    });
+    return { ...base, cards, e: R * 0.3, eMin: -R * 0.75, eMax: R * 0.7 };
+  }
+  if (mode === 'helix') {
+    const k = 16;
+    const box = 150;
+    const R = (k * box * 1.12) / (2 * Math.PI);
+    const rowH = box * 1.08;
+    const cards = list.map((item, i) => {
+      const y = (i / k - n / k / 2) * rowH;
+      return { item, ...fit(item, box), z: 0, t: `rotateY(${(i * 360) / k}deg) translateY(${y}px) translateZ(${R}px)` };
+    });
+    return { ...base, cards, e: R * 3.4, eMin: R * 1.15, eMax: R * 6, rx: -6, tyLim: (n / k) * rowH * 0.5, back: true };
+  }
+  if (mode === 'wall') {
+    const rows = Math.max(1, Math.round(Math.sqrt(n / 3.2)));
+    const cols = Math.ceil(n / rows);
+    const box = 170;
+    const R = clamp((cols * box * 1.1) / (2 * Math.PI), 380, 1900);
+    const rowH = box * 1.08;
+    const cards = list.map((item, i) => {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      return { item, ...fit(item, box), z: 0, t: `rotateY(${((c + (r % 2) * 0.5) * 360) / cols}deg) translateY(${(r - (rows - 1) / 2) * rowH}px) translateZ(${-R}px)` };
+    });
+    return { ...base, cards, e: 0, eMin: -R * 0.6, eMax: R * 0.5, tyLim: (rows * rowH) / 2 };
+  }
+  const cards = list.map((item, i) => {
+    const box = 150 + seeded(i) * 150;
+    const x = (seeded(i * 3 + 1) - 0.5) * 2800;
+    const y = (seeded(i * 3 + 2) - 0.5) * 1600;
+    const z = -seeded(i * 3 + 3) * 8000;
+    return { item, ...fit(item, box), z, t: `translate3d(${x}px,${y}px,${z}px)` };
+  });
+  return { ...base, cards, e: 700, eMin: -8000, eMax: 900 };
+}
+
+type Props = { items: MediaItem[]; blur: boolean; onOpen: (id: string) => void };
+
+export default function Gallery3D({ items, blur, onOpen }: Props) {
+  const [mode, setMode] = useState<Mode3D>('sphere');
+  const [count, setCount] = useState(180);
+  const [seed, setSeed] = useState(1);
+  const [auto, setAuto] = useState(true);
+
+  const list = useMemo(() => {
+    if (items.length <= count) return items;
+    const rnd = mulberry(seed * 9973);
+    const idx = items.map((_, i) => i);
+    for (let i = idx.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [idx[i], idx[j]] = [idx[j], idx[i]];
+    }
+    return idx.slice(0, count).map((i) => items[i]);
+  }, [items, count, seed]);
+
+  const cfg = useMemo(() => build(mode, list), [mode, list]);
+
+  const scene = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const cardEls = useRef<(HTMLDivElement | null)[]>([]);
+  const st = useRef({ rx: 0, ry: 0, ty: 0, e: 0, eT: 0, vry: 0, drag: false, moved: 0, px: 0, py: 0, mx: 0, my: 0 });
+  const autoRef = useRef(auto);
+  autoRef.current = auto;
+  const cfgRef = useRef(cfg);
+  cfgRef.current = cfg;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  // reset camera when the arrangement changes
+  useEffect(() => {
+    const s = st.current;
+    s.rx = cfg.rx;
+    s.ry = 0;
+    s.ty = 0;
+    s.e = s.eT = cfg.e;
+    s.vry = 0;
+  }, [cfg]);
+
+  // render loop writes straight to the DOM
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const s = st.current;
+      const c = cfgRef.current;
+      const cloud = modeRef.current === 'cloud';
+      s.e += (s.eT - s.e) * 0.12;
+      if (!s.drag) {
+        if (!cloud) {
+          if (autoRef.current && Math.abs(s.vry) < 0.02) s.ry += 0.08;
+          s.ry += s.vry;
+          s.vry *= 0.95;
+        }
+      }
+      let rx = s.rx;
+      let ry = s.ry;
+      if (cloud) {
+        ry = s.mx * 14 + s.ry;
+        rx = -s.my * 10 + s.rx;
+      }
+      if (stage.current) stage.current.style.transform = `translateZ(${P - s.e}px) translateY(${s.ty}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+      if (cloud) {
+        const els = cardEls.current;
+        for (let i = 0; i < c.cards.length; i++) {
+          const el = els[i];
+          if (!el) continue;
+          const d = s.e - c.cards[i].z;
+          const op = d < 40 ? 0 : d < 300 ? (d - 40) / 260 : Math.max(0, 1 - (d - 300) / 5200);
+          el.style.opacity = op.toFixed(3);
+          el.style.visibility = op <= 0.01 ? 'hidden' : 'visible';
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // reset opacity when leaving cloud
+  useEffect(() => {
+    if (mode !== 'cloud') cardEls.current.forEach((el) => el && ((el.style.opacity = ''), (el.style.visibility = '')));
+  }, [mode, cfg]);
+
+  // wheel to fly
+  useEffect(() => {
+    const el = scene.current!;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const c = cfgRef.current;
+      const s = st.current;
+      const range = c.eMax - c.eMin;
+      s.eT = clamp(s.eT + e.deltaY * range * 0.0009, c.eMin, c.eMax);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const onDown = (e: React.PointerEvent) => {
+    const s = st.current;
+    s.drag = true;
+    s.moved = 0;
+    s.px = e.clientX;
+    s.py = e.clientY;
+    s.vry = 0;
+    scene.current!.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const s = st.current;
+    const r = scene.current!.getBoundingClientRect();
+    s.mx = (e.clientX - r.left) / r.width - 0.5;
+    s.my = (e.clientY - r.top) / r.height - 0.5;
+    if (!s.drag) return;
+    const dx = e.clientX - s.px;
+    const dy = e.clientY - s.py;
+    s.px = e.clientX;
+    s.py = e.clientY;
+    s.moved += Math.abs(dx) + Math.abs(dy);
+    const m = modeRef.current;
+    const c = cfgRef.current;
+    s.ry += dx * 0.25;
+    s.vry = dx * 0.12;
+    if (m === 'sphere' || m === 'cloud') s.rx = clamp(s.rx - dy * 0.25, -80, 80);
+    else s.ty = clamp(s.ty + dy, -c.tyLim, c.tyLim);
+  };
+  const onUp = (e: React.PointerEvent) => {
+    st.current.drag = false;
+    try {
+      scene.current!.releasePointerCapture(e.pointerId);
+    } catch {
+      /* noop */
+    }
+  };
+
+  return (
+    <div className={`g3d${blur ? ' blur' : ''}`}>
+      <div ref={scene} className="scene" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        <div ref={stage} className="stage">
+          {cfg.cards.map((c, i) => (
+            <div
+              key={`${mode}:${c.item.id}`}
+              ref={(el) => {
+                cardEls.current[i] = el;
+              }}
+              className={`c3${cfg.back ? ' nb' : ''}`}
+              style={{ width: c.w, height: c.h, marginLeft: -c.w / 2, marginTop: -c.h / 2, transform: c.t }}
+            >
+              <div
+                className="c3in"
+                onClick={() => {
+                  if (st.current.moved < 6) onOpen(c.item.id);
+                }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {c.item.kind === 'image' ? <img src={thumbUrl(c.item, 256)} alt="" draggable={false} /> : <div className="vph"><span>▶</span></div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="g3bar">
+        {MODES.map((m) => (
+          <button key={m.id} className={mode === m.id ? 'on' : ''} onClick={() => setMode(m.id)}>
+            {m.label}
+          </button>
+        ))}
+        <span className="sep" />
+        <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
+          {[60, 120, 180, 260, 400].map((n) => (
+            <option key={n} value={n}>
+              {n} items
+            </option>
+          ))}
+        </select>
+        <button onClick={() => setSeed((s) => s + 1)} title="Pick a different random set">
+          Shuffle
+        </button>
+        <button className={auto ? 'on' : ''} onClick={() => setAuto((a) => !a)}>
+          Auto-rotate
+        </button>
+        <span className="hint">
+          {list.length}/{items.length} · drag to look · wheel to fly · click to open
+        </span>
+      </div>
+    </div>
+  );
+}

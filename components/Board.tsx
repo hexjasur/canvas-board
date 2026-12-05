@@ -1,0 +1,453 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createCamera } from '@/lib/camera';
+import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
+import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
+import Gallery3D from './Gallery3D';
+import Lightbox from './Lightbox';
+import Minimap from './Minimap';
+import Sidebar from './Sidebar';
+import Tabs from './Tabs';
+import Viewport, { type TileData } from './Viewport';
+
+const LS_KEY = 'canvas-board:state:v1';
+type Kind = 'all' | 'image' | 'video';
+
+export default function Board() {
+  const cam = useMemo(() => createCamera(), []);
+
+  const [items, setItems] = useState<MediaItem[]>([]);
+  const [rootName, setRootName] = useState('');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
+  const [stateLoaded, setStateLoaded] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<Kind>('all');
+  const [mode, setMode] = useState<'2d' | '3d'>('2d');
+  const [lbId, setLbId] = useState<string | null>(null);
+  const [dropHover, setDropHover] = useState<string | null>(null);
+  const [sidebar, setSidebar] = useState(true);
+  const [help, setHelp] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const say = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout((say as unknown as { t?: number }).t);
+    (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 2200);
+  }, []);
+
+  /* ------------------------------------------------------------ load data */
+  const loadMedia = useCallback(async (refresh = false) => {
+    try {
+      const r = await fetch(`/api/media${refresh ? '?refresh=1' : ''}`);
+      if (!r.ok) throw new Error(String(r.status));
+      const j = await r.json();
+      setItems(j.items);
+      setRootName(j.root);
+      setStatus('ready');
+    } catch {
+      setStatus('error');
+    }
+  }, []);
+
+  const camerasRef = useRef<Record<string, Camera>>({});
+
+  useEffect(() => {
+    void loadMedia();
+    (async () => {
+      let s: Persisted | null = null;
+      try {
+        s = await (await fetch('/api/state')).json();
+      } catch {
+        /* offline */
+      }
+      if (!s) {
+        try {
+          s = JSON.parse(localStorage.getItem(LS_KEY) ?? 'null');
+        } catch {
+          /* ignore */
+        }
+      }
+      if (s && s.v === 1) {
+        const merged = { ...DEFAULT_STATE, ...s };
+        camerasRef.current = merged.cameras ?? {};
+        setPersist(merged);
+      }
+      setStateLoaded(true);
+    })();
+  }, [loadMedia]);
+
+  const itemsById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  // drop tab entries whose files no longer exist
+  useEffect(() => {
+    if (status !== 'ready' || !stateLoaded) return;
+    setPersist((p) => {
+      let changed = false;
+      const tabs = p.tabs.map((t) => {
+        const ids = t.ids.filter((id) => itemsById.has(id));
+        if (ids.length !== t.ids.length) changed = true;
+        return ids.length === t.ids.length ? t : { ...t, ids };
+      });
+      return changed ? { ...p, tabs } : p;
+    });
+  }, [status, stateLoaded, itemsById]);
+
+  /* ------------------------------------------------------------- persist */
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  const saveTimer = useRef<number>(0);
+  const saveSoon = useCallback(() => {
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      const body = JSON.stringify({ ...persistRef.current, cameras: camerasRef.current });
+      try {
+        localStorage.setItem(LS_KEY, body);
+      } catch {
+        /* quota */
+      }
+      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+    }, 600);
+  }, []);
+  useEffect(() => {
+    if (stateLoaded) saveSoon();
+  }, [persist, stateLoaded, saveSoon]);
+
+  const update = useCallback((fn: (p: Persisted) => Persisted) => setPersist(fn), []);
+
+  /* --------------------------------------------------------------- board */
+  const activeTab = persist.tabs.some((t) => t.id === persist.activeTab) ? persist.activeTab : 'all';
+  const tab = persist.tabs.find((t) => t.id === activeTab) ?? null;
+  const boardKey = tab ? tab.id : `all:${persist.layout}`;
+
+  const boardItems = useMemo(
+    () => (tab ? tab.ids.map((id) => itemsById.get(id)).filter((x): x is MediaItem => !!x) : items),
+    [tab, items, itemsById],
+  );
+
+  const base = useMemo(() => {
+    if (tab) return layoutTab(boardItems);
+    return persist.layout === 'folders' ? layoutFolders(items) : layoutFlow(items);
+  }, [tab, boardItems, items, persist.layout]);
+
+  const overrides = persist.overrides[boardKey];
+  const hidden = persist.hidden;
+
+  const tiles: TileData[] = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out: TileData[] = [];
+    for (const it of boardItems) {
+      if (hidden.some((h) => it.folder === h || it.folder.startsWith(`${h}/`))) continue;
+      const b = base.pos[it.id];
+      if (!b) continue;
+      const o = overrides?.[it.id];
+      const rect: Rect = o ? { ...b, x: o.x, y: o.y } : b;
+      const active = (kind === 'all' || it.kind === kind) && (!q || it.id.toLowerCase().includes(q));
+      out.push({ item: it, rect, active, hue: hueOf(it.folder) });
+    }
+    return out;
+  }, [boardItems, base, overrides, hidden, query, kind]);
+
+  const tilesRef = useRef(tiles);
+  tilesRef.current = tiles;
+  const activeItems = useMemo(() => tiles.filter((t) => t.active).map((t) => t.item), [tiles]);
+
+  const boundsOf = (ts: TileData[]): Rect | null => unionRects(ts.map((t) => t.rect));
+
+  /* ------------------------------------------------- camera per board */
+  const lastKey = useRef<string | null>(null);
+  const boardReady = status === 'ready' && stateLoaded;
+  useEffect(() => {
+    if (!boardReady || mode !== '2d') return;
+    if (lastKey.current && lastKey.current !== boardKey) {
+      // (previous board's camera was saved in switchBoard)
+    }
+    lastKey.current = boardKey;
+    const saved = camerasRef.current[boardKey];
+    if (saved) cam.set(saved);
+    else {
+      const b = boundsOf(tilesRef.current);
+      if (b) cam.fitRect(b, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardReady, boardKey, mode, cam]);
+
+  useEffect(() => {
+    if (!boardReady) return;
+    let t = 0;
+    const un = cam.subscribe(() => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        camerasRef.current[lastKey.current ?? boardKey] = cam.get();
+        saveSoon();
+      }, 700);
+    });
+    return () => {
+      un();
+      window.clearTimeout(t);
+    };
+  }, [cam, boardReady, boardKey, saveSoon]);
+
+  cam.setInsetLeft(mode === '2d' && sidebar ? 274 : 0);
+
+  const fitAll = useCallback(() => {
+    const b = boundsOf(tilesRef.current);
+    if (b) cam.fitRect(b, true);
+  }, [cam]);
+
+  /* ------------------------------------------------------------- actions */
+  const switchBoard = useCallback(
+    (id: string) => {
+      camerasRef.current[boardKey] = cam.get();
+      setSelected(new Set());
+      update((p) => ({ ...p, activeTab: id }));
+    },
+    [boardKey, cam, update],
+  );
+
+  const newTab = useCallback(
+    (ids: string[] = []) => {
+      const id = `t${Date.now().toString(36)}`;
+      update((p) => ({ ...p, tabs: [...p.tabs, { id, name: `Tab ${p.tabs.length + 1}`, ids }] }));
+      return id;
+    },
+    [update],
+  );
+
+  const onDrop = useCallback(
+    (ids: string[], dropId: string) => {
+      if (dropId === 'all') return;
+      if (dropId === '__new__') {
+        newTab(ids);
+        say(`New tab · ${ids.length} item${ids.length > 1 ? 's' : ''}`);
+        return;
+      }
+      const t = persistRef.current.tabs.find((x) => x.id === dropId);
+      if (!t) return;
+      const fresh = ids.filter((id) => !t.ids.includes(id));
+      if (fresh.length) update((p) => ({ ...p, tabs: p.tabs.map((x) => (x.id === dropId ? { ...x, ids: [...x.ids, ...fresh] } : x)) }));
+      say(fresh.length ? `+${fresh.length} → ${t.name}` : `Already in ${t.name}`);
+    },
+    [newTab, say, update],
+  );
+
+  const commitMove = useCallback(
+    (moves: Record<string, { x: number; y: number }>) => {
+      update((p) => ({ ...p, overrides: { ...p.overrides, [boardKey]: { ...p.overrides[boardKey], ...moves } } }));
+    },
+    [boardKey, update],
+  );
+
+  const removeFromTab = useCallback(() => {
+    if (!tab || !selected.size) return;
+    // freeze remaining positions so the masonry doesn't reflow under the user
+    const frozen: Record<string, { x: number; y: number }> = {};
+    for (const t of tilesRef.current) if (!selected.has(t.item.id)) frozen[t.item.id] = { x: t.rect.x, y: t.rect.y };
+    update((p) => ({
+      ...p,
+      tabs: p.tabs.map((x) => (x.id === tab.id ? { ...x, ids: x.ids.filter((id) => !selected.has(id)) } : x)),
+      overrides: { ...p.overrides, [tab.id]: frozen },
+    }));
+    say(`Removed ${selected.size} from ${tab.name}`);
+    setSelected(new Set());
+  }, [tab, selected, update, say]);
+
+  const flyToFolder = useCallback(
+    (path: string) => {
+      const ts = tilesRef.current.filter((t) => t.item.folder === path || t.item.folder.startsWith(`${path}/`));
+      const b = boundsOf(ts);
+      if (b) {
+        if (mode === '3d') setMode('2d');
+        cam.fitRect(b, true, 70);
+      } else say('Nothing from that folder on this board');
+    },
+    [cam, say, mode],
+  );
+
+  const toggleHidden = useCallback(
+    (path: string) =>
+      update((p) => ({ ...p, hidden: p.hidden.includes(path) ? p.hidden.filter((h) => h !== path) : [...p.hidden, path] })),
+    [update],
+  );
+
+  /* ------------------------------------------------------------ lightbox */
+  const lbList = activeItems;
+  const lbIndex = lbId ? lbList.findIndex((i) => i.id === lbId) : -1;
+
+  /* ------------------------------------------------------------ keyboard */
+  useEffect(() => {
+    const kd = (e: KeyboardEvent) => {
+      const a = document.activeElement as HTMLElement | null;
+      const typing = !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
+      if (e.key === 'Escape') {
+        if (typing) a?.blur();
+        else if (lbId) setLbId(null);
+        else if (help) setHelp(false);
+        else setSelected(new Set());
+        return;
+      }
+      if (typing || e.metaKey || e.altKey) {
+        if (e.altKey && /^[1-9]$/.test(e.key)) {
+          const n = Number(e.key) - 1;
+          switchBoard(n === 0 ? 'all' : (persistRef.current.tabs[n - 1]?.id ?? 'all'));
+        }
+        return;
+      }
+      if ((e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelected(new Set(tilesRef.current.filter((t) => t.active).map((t) => t.item.id)));
+        return;
+      }
+      if (e.ctrlKey) return;
+      switch (e.key) {
+        case 'f': fitAll(); break;
+        case '0': cam.flyTo({ ...cam.get(), z: 1 }, 300); break;
+        case '+': case '=': cam.zoomBy(1.35); break;
+        case '-': cam.zoomBy(1 / 1.35); break;
+        case 'b': update((p) => ({ ...p, blur: !p.blur })); break;
+        case 'g': update((p) => ({ ...p, layout: p.layout === 'folders' ? 'flow' : 'folders' })); break;
+        case '3': setMode((m) => (m === '2d' ? '3d' : '2d')); break;
+        case '/': e.preventDefault(); searchRef.current?.focus(); break;
+        case '\\': setSidebar((s) => !s); break;
+        case '?': setHelp((h) => !h); break;
+        case 'Enter': if (selected.size === 1) setLbId([...selected][0]); break;
+        case 'Delete': case 'Backspace': removeFromTab(); break;
+      }
+    };
+    window.addEventListener('keydown', kd);
+    return () => window.removeEventListener('keydown', kd);
+  }, [lbId, help, selected, cam, fitAll, removeFromTab, switchBoard, update]);
+
+  /* --------------------------------------------------------------- render */
+  const clusters = !tab && persist.layout === 'folders' ? base.clusters : [];
+  const selArr = useMemo(() => [...selected], [selected]);
+
+  if (status === 'error') {
+    return (
+      <div className="center">
+        <p>Could not read the media folder.</p>
+        <button onClick={() => void loadMedia()}>Retry</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`app${persist.blur ? ' blur' : ''}`}>
+      <header className="bar">
+        <div className="logo">▣ {rootName || 'board'}<span>/canvas</span></div>
+        <Tabs
+          tabs={persist.tabs}
+          active={activeTab}
+          dropHover={dropHover}
+          allCount={items.length}
+          onSelect={switchBoard}
+          onNew={() => switchBoard(newTab())}
+          onRename={(id, name) => update((p) => ({ ...p, tabs: p.tabs.map((t) => (t.id === id ? { ...t, name } : t)) }))}
+          onDelete={(id) => {
+            if (activeTab === id) switchBoard('all');
+            update((p) => ({ ...p, tabs: p.tabs.filter((t) => t.id !== id) }));
+          }}
+        />
+        <div className="tools">
+          <input ref={searchRef} className="search" placeholder="search  ( / )" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <div className="seg">
+            {(['all', 'image', 'video'] as Kind[]).map((k) => (
+              <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
+                {k === 'all' ? 'All' : k === 'image' ? 'Img' : 'Vid'}
+              </button>
+            ))}
+          </div>
+          {!tab && (
+            <div className="seg" title="Layout (G)">
+              <button className={persist.layout === 'folders' ? 'on' : ''} onClick={() => update((p) => ({ ...p, layout: 'folders' }))}>Folders</button>
+              <button className={persist.layout === 'flow' ? 'on' : ''} onClick={() => update((p) => ({ ...p, layout: 'flow' }))}>Flow</button>
+            </div>
+          )}
+          <div className="seg">
+            <button className={mode === '2d' ? 'on' : ''} onClick={() => setMode('2d')}>2D</button>
+            <button className={mode === '3d' ? 'on' : ''} onClick={() => setMode('3d')}>3D</button>
+          </div>
+          <button className={`ico${persist.blur ? ' on' : ''}`} title="Blur thumbnails (B)" onClick={() => update((p) => ({ ...p, blur: !p.blur }))}>◐</button>
+          <button className="ico" title="Rescan folders" onClick={() => void loadMedia(true).then(() => say('Rescanned'))}>↻</button>
+          <button className="ico" title="Shortcuts (?)" onClick={() => setHelp(true)}>?</button>
+        </div>
+      </header>
+
+      {status === 'loading' && <div className="center">scanning…</div>}
+      {status === 'ready' && !items.length && (
+        <div className="center">
+          <p>No images found under the media root.</p>
+          <p className="dim">Set MEDIA_ROOT or edit board.config.ts</p>
+        </div>
+      )}
+
+      {mode === '2d' ? (
+        <>
+          <Viewport
+            cam={cam}
+            tiles={tiles}
+            clusters={clusters}
+            selected={selected}
+            onSelect={(ids) => setSelected(new Set(ids))}
+            onCommitMove={commitMove}
+            onDrop={onDrop}
+            onDropHover={setDropHover}
+            onOpen={setLbId}
+          />
+          {sidebar && <Sidebar items={items} hidden={hidden} onFly={flyToFolder} onToggleHidden={toggleHidden} />}
+          <div className="zoombar">
+            <button onClick={() => cam.zoomBy(1 / 1.35)}>−</button>
+            <button onClick={() => cam.zoomBy(1.35)}>+</button>
+            <button onClick={fitAll}>fit</button>
+            <button onClick={() => update((p) => ({ ...p, overrides: { ...p.overrides, [boardKey]: {} } }))} title="Forget manual positions on this board">reset</button>
+            <button onClick={() => setSidebar((s) => !s)}>folders</button>
+          </div>
+          <Minimap cam={cam} tiles={tiles} />
+        </>
+      ) : (
+        <Gallery3D items={activeItems} blur={persist.blur} onOpen={setLbId} />
+      )}
+
+      {selArr.length > 0 && mode === '2d' && (
+        <div className="selbar">
+          <b>{selArr.length} selected</b>
+          {selArr.length === 1 && <button onClick={() => setLbId(selArr[0])}>Open</button>}
+          {tab && <button onClick={removeFromTab}>Remove from tab</button>}
+          <button onClick={() => setSelected(new Set())}>Clear</button>
+          <span className="dim">drag onto a tab ↑</span>
+        </div>
+      )}
+
+      {lbId && lbIndex >= 0 && <Lightbox list={lbList} index={lbIndex} onIndex={(i) => setLbId(lbList[i].id)} onClose={() => setLbId(null)} />}
+      {toast && <div className="toast">{toast}</div>}
+      {help && (
+        <div className="help" onClick={() => setHelp(false)}>
+          <div onClick={(e) => e.stopPropagation()}>
+            <h3>Shortcuts</h3>
+            <dl>
+              <dt>drag background</dt><dd>pan (with inertia)</dd>
+              <dt>wheel / pinch</dt><dd>zoom to cursor</dd>
+              <dt>drag a tile</dt><dd>move it (edges auto-scroll)</dd>
+              <dt>drop tile on a tab</dt><dd>add to tab · drop on “+” = new tab</dd>
+              <dt>shift + click / drag</dt><dd>multi-select / marquee</dd>
+              <dt>double-click · Enter</dt><dd>open viewer (← → to browse)</dd>
+              <dt>Space + drag · middle btn</dt><dd>pan even over tiles</dd>
+              <dt>F</dt><dd>fit everything</dd>
+              <dt>0 · + · −</dt><dd>100% · zoom in · zoom out</dd>
+              <dt>G</dt><dd>layout: folders / flow</dd>
+              <dt>3</dt><dd>2D ⇄ 3D</dd>
+              <dt>B</dt><dd>blur thumbnails (hover to peek)</dd>
+              <dt>/</dt><dd>search</dd>
+              <dt>Ctrl+A · Esc · Del</dt><dd>select all · clear · remove from tab</dd>
+              <dt>Alt+1…9</dt><dd>switch tab</dd>
+              <dt>double-click tab</dt><dd>rename</dd>
+            </dl>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

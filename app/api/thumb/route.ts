@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
+import { demoResponse } from '@/lib/demo';
 import { resolveSafe, stateDir } from '@/lib/scan';
 
 export const runtime = 'nodejs';
@@ -30,6 +31,8 @@ const inflight = new Map<string, Promise<Buffer>>();
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const p = sp.get('p') ?? '';
+  const demo = demoResponse(p);
+  if (demo) return demo;
   const asked = Number(sp.get('w'));
   const width = SIZES.includes(asked) ? asked : 640;
   const abs = resolveSafe(p);

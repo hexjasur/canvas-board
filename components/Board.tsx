@@ -19,6 +19,7 @@ export default function Board() {
 
   const [items, setItems] = useState<MediaItem[]>([]);
   const [rootName, setRootName] = useState('');
+  const [demo, setDemo] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
@@ -47,6 +48,7 @@ export default function Board() {
       const j = await r.json();
       setItems(j.items);
       setRootName(j.root);
+      setDemo(!!j.demo);
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -338,6 +340,7 @@ export default function Board() {
     <div className={`app${persist.blur ? ' blur' : ''}`}>
       <header className="bar">
         <div className="logo">▣ {rootName || 'board'}<span>/canvas</span></div>
+        {demo && <span className="demopill" title="No media found under MEDIA_ROOT — showing generated templates. Add images and press ↻.">demo</span>}
         <Tabs
           tabs={persist.tabs}
           active={activeTab}

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { demoResponse } from '@/lib/demo';
 import { resolveSafe } from '@/lib/scan';
 
 export const runtime = 'nodejs';
@@ -18,6 +19,8 @@ const MIME: Record<string, string> = {
 /** Streams the original file with HTTP Range support (needed for video seeking). */
 export async function GET(req: Request) {
   const p = new URL(req.url).searchParams.get('p') ?? '';
+  const demo = demoResponse(p);
+  if (demo) return demo;
   const abs = resolveSafe(p);
   if (!abs) return new Response('bad path', { status: 400 });
   const st = await fs.stat(abs).catch(() => null);

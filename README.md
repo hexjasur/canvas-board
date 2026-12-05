@@ -27,3 +27,9 @@ Ignored folders (`.git`, `cache`, `saves`, `libs`, `gui`, …) are listed in `bo
 
 3D mode (Sphere / Helix / Wall / Cloud) shows the current tab or the whole board; Shuffle picks another random set.
 State (tabs, positions, camera) lives in `.canvas-board/state.json` (+ localStorage fallback).
+
+## Demo mode
+
+If the media root contains no images (fresh clone, empty hosted container), the board shows ~100 generated gradient
+template tiles (Aurora / Dusk / Neon / Ocean / Ember) and a `DEMO` pill in the header, so it never looks empty.
+Drop real files under `MEDIA_ROOT` and press ↻ — demo mode switches itself off. Code: `lib/demo.ts`.

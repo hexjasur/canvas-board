@@ -61,7 +61,7 @@ The board scans `MEDIA_ROOT`. By default that is the **parent** of this folder, 
 MEDIA_ROOT=/path/to/your/media npm run dev
 
 # Windows (PowerShell)
-$env:MEDIA_ROOT="D:\Kodirova"; npm run dev
+$env:MEDIA_ROOT="D:\PhotosFolder"; npm run dev
 ```
 
 The first time a file is shown, a thumbnail is generated into `.canvas-board/thumbs` (a few seconds for very large PNGs, instant afterwards). Press **↻** in the header after adding files.

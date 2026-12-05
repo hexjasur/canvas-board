@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Canvas Board",
+  "mainBinaryName": "canvas-board",
+  "version": "1.0.0",
+  "identifier": "uz.hexjasur.canvasboard",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "./dist-placeholder"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Canvas Board",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 980,
+        "minHeight": 640,
+        "center": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null
+    },
+    "trayIcon": {
+      "iconPath": "icons/tray.png",
+      "iconAsTemplate": false,
+      "tooltip": "Canvas Board"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis", "deb", "appimage", "dmg"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../.next-standalone/": "server/"
+    },
+    "externalBin": ["binaries/node"],
+    "category": "Utility",
+    "copyright": "Copyright © 2026 Jasurbek Haydarov",
+    "publisher": "Jasurbek Haydarov",
+    "homepage": "https://github.com/hexjasur/canvas-board",
+    "shortDescription": "Infinite canvas for browsing your image and video folders",
+    "longDescription": "Canvas Board is a desktop app for browsing every image and video in a folder on one infinite, pannable, zoomable canvas. Arrange items into tabs, fly through them in a 3D gallery, and pick up right where you left off with recent folders.",
+    "linux": {
+      "deb": { "depends": [] }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwNEQ3M0M0RThBM0U4MTEKUldRUjZLUG94SE5OTUxza25teDR2UFBtWU9ycUFyNUd1U1JmazY1VllJa0lRRmZCamVqTm1CZVAK",
+      "endpoints": [
+        "https://github.com/hexjasur/canvas-board/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

@@ -47,6 +47,33 @@
   </tr>
 </table>
 
+
+## Desktop app
+
+canvas-board also ships as a native desktop app (Windows, macOS, Linux) built with [Tauri](https://tauri.app). It bundles the same Next.js app as a small background server, so it works exactly like the web version — same canvas, tabs, 3D — plus:
+
+- **Pick a folder on launch.** First run shows a folder picker; the board underneath is already live in demo mode while you choose.
+- **Recent folders**, remembered across launches, one click to reopen.
+- **Drag a folder straight onto the window** to open it — no dialog needed.
+- **System tray**: closing the window keeps the app running in the tray; the tray menu can show the window, check for updates, or quit.
+- **Auto-update**: checks a few seconds after launch and via the tray menu; downloads, verifies the signature, and offers a one-click restart to install.
+
+Download the installer for your OS from the [latest release](https://github.com/hexjasur/canvas-board/releases/latest).
+
+### Desktop development
+
+```bash
+npm install
+npm run desktop:dev     # runs the Next dev server + opens the Tauri window
+```
+
+`npm run desktop:build` produces a local installer the same way CI does, but needs a Node sidecar binary first (CI downloads this automatically — see [Releasing](#releasing)):
+
+```bash
+node scripts/fetch-node-sidecar.mjs x86_64-unknown-linux-gnu   # or your platform's target triple
+npm run desktop:build
+```
+
 ## Quick start
 
 ```bash
@@ -121,6 +148,17 @@ If the media root contains no images, the board shows about 100 generated gradie
 ## How it works
 
 The camera is a plain object that writes `transform` straight to the DOM, so panning never triggers a React render. Tiles are culled against the viewport and given a level of detail from their on-screen size. Server routes scan the folder, stream originals with HTTP Range support, and cache `sharp` thumbnails on disk. See [ARCHITECTURE.md](ARCHITECTURE.md) for the file-by-file tour.
+
+## Releasing
+
+Pushing a tag like `v1.0.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds signed installers for Windows, macOS (Apple Silicon) and Linux and publishes them to a GitHub Release, along with a `latest.json` manifest the desktop app's auto-updater reads.
+
+This needs two repository secrets (**Settings → Secrets and variables → Actions**), generated once with `npx tauri signer generate`:
+
+- `TAURI_SIGNING_PRIVATE_KEY` — the private key
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — its password
+
+The matching public key is already in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`); only the private half needs to be in CI.
 
 ## Development
 

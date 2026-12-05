@@ -39,7 +39,7 @@ jobs:
       - name: Smoke test (empty media root -> demo mode)
         run: |
           mkdir -p "$RUNNER_TEMP/empty-media"
-          MEDIA_ROOT="$RUNNER_TEMP/empty-media" npm run start -- -p 3000 > server.log 2>&1 &
+          MEDIA_ROOT="$RUNNER_TEMP/empty-media" PORT=3000 npm run start > server.log 2>&1 &
           BASE_URL=http://localhost:3000 npm run smoke || { echo '--- server.log ---'; cat server.log; exit 1; }
 
   docker:

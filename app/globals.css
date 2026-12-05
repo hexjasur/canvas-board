@@ -137,3 +137,22 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .g3bar .hint { font: 11px var(--mono); color: var(--dim); margin-left: 6px; }
 
 .demopill { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--acc); color: var(--acc); font: 600 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
+
+/* ---------- desktop: folder gate + update toast ---------- */
+.gate { position: absolute; inset: 0; z-index: 150; display: grid; place-items: center; background: rgba(6,6,8,.72); backdrop-filter: blur(6px); }
+.gatecard { width: min(420px, 90vw); padding: 28px 26px 22px; border-radius: 16px; background: #131317; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.6); text-align: center; }
+.gatelogo { font-size: 30px; color: var(--acc); margin-bottom: 4px; }
+.gatecard h2 { margin: 6px 0 4px; font-size: 16px; }
+.gatecard p { margin: 0 0 18px; }
+.gatebtn { width: 100%; height: 42px; border-radius: 10px; background: var(--acc); color: #0a0a0c; font-weight: 600; }
+.gatebtn:disabled { opacity: .6; }
+.gaterecents { margin-top: 18px; text-align: left; border-top: 1px solid var(--line); padding-top: 12px; }
+.gatehead { font: 11px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 4px; }
+.gaterow { display: flex; align-items: center; gap: 8px; height: 30px; }
+.gatename { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 6px; padding: 0 6px; }
+.gatename:hover { background: rgba(255,255,255,.07); }
+.gatex { opacity: .5; font-size: 16px; }
+.gatex:hover { opacity: 1; }
+
+.update-toast { position: absolute; right: 14px; top: 68px; z-index: 90; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); font: 12px var(--mono); }
+.update-toast button { padding: 3px 10px; border-radius: 7px; background: var(--acc); color: #000; font-weight: 600; }

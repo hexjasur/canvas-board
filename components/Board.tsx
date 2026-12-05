@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCamera } from '@/lib/camera';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
+import FolderGate from './FolderGate';
 import Gallery3D from './Gallery3D';
 import Lightbox from './Lightbox';
 import Minimap from './Minimap';
 import Sidebar from './Sidebar';
 import Tabs from './Tabs';
+import UpdateToast from './UpdateToast';
 import Viewport, { type TileData } from './Viewport';
 
 const LS_KEY = 'canvas-board:state:v1';
@@ -425,6 +427,8 @@ export default function Board() {
       )}
 
       {lbId && lbIndex >= 0 && <Lightbox list={lbList} index={lbIndex} onIndex={(i) => setLbId(lbList[i].id)} onClose={() => setLbId(null)} />}
+      <FolderGate onReady={() => void loadMedia(true)} />
+      <UpdateToast />
       {toast && <div className="toast">{toast}</div>}
       {help && (
         <div className="help" onClick={() => setHelp(false)}>

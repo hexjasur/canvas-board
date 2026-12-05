@@ -1,0 +1,97 @@
+'use client';
+
+/**
+ * Thin wrapper around the desktop (Tauri) APIs. Every export is a no-op /
+ * resolves to a harmless default when running as an ordinary web page, so
+ * Board.tsx and friends can call these unconditionally.
+ */
+
+export type AppStateDto = {
+  root: string | null;
+  rootName: string | null;
+  recents: { path: string; name: string; lastOpened: number }[];
+};
+
+export const isDesktop = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+async function core() {
+  return import('@tauri-apps/api/core');
+}
+
+export async function getAppState(): Promise<AppStateDto | null> {
+  if (!isDesktop()) return null;
+  const { invoke } = await core();
+  return invoke<AppStateDto>('get_app_state');
+}
+
+export async function pickFolder(): Promise<AppStateDto | null> {
+  if (!isDesktop()) return null;
+  const { invoke } = await core();
+  return invoke<AppStateDto | null>('pick_folder');
+}
+
+export async function openRecent(path: string): Promise<AppStateDto | null> {
+  if (!isDesktop()) return null;
+  const { invoke } = await core();
+  return invoke<AppStateDto>('open_recent', { path });
+}
+
+export async function removeRecent(path: string): Promise<AppStateDto | null> {
+  if (!isDesktop()) return null;
+  const { invoke } = await core();
+  return invoke<AppStateDto>('remove_recent', { path });
+}
+
+/** Fires when the Rust side switches MEDIA_ROOT (picked, recent, or a folder dropped on the window). */
+export async function onRootChanged(cb: (state: AppStateDto) => void): Promise<() => void> {
+  if (!isDesktop()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<AppStateDto>('canvas-board://root-changed', (e) => cb(e.payload));
+}
+
+export async function onCheckUpdatesRequested(cb: () => void): Promise<() => void> {
+  if (!isDesktop()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen('canvas-board://check-updates', () => cb());
+}
+
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'available'; version: string }
+  | { state: 'downloading'; percent: number }
+  | { state: 'ready' }
+  | { state: 'none' }
+  | { state: 'error'; message: string };
+
+/** Checks for an update and, if one exists, downloads + installs it, reporting progress via `onStatus`. */
+export async function checkForUpdate(onStatus: (s: UpdateStatus) => void): Promise<void> {
+  if (!isDesktop()) return;
+  try {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    const update = await check();
+    if (!update) {
+      onStatus({ state: 'none' });
+      return;
+    }
+    onStatus({ state: 'available', version: update.version });
+    let total = 0;
+    let got = 0;
+    await update.downloadAndInstall((ev) => {
+      if (ev.event === 'Started') total = ev.data.contentLength ?? 0;
+      else if (ev.event === 'Progress') {
+        got += ev.data.chunkLength;
+        onStatus({ state: 'downloading', percent: total ? Math.round((got / total) * 100) : 0 });
+      } else if (ev.event === 'Finished') {
+        onStatus({ state: 'ready' });
+      }
+    });
+  } catch (e) {
+    onStatus({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+export async function relaunchApp(): Promise<void> {
+  if (!isDesktop()) return;
+  const { relaunch } = await import('@tauri-apps/plugin-process');
+  await relaunch();
+}

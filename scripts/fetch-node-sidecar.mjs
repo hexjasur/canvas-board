@@ -12,10 +12,10 @@ import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'no
 import { pipeline } from 'node:stream/promises';
 
 const TRIPLES = {
-  'x86_64-pc-windows-msvc': { platform: 'win32', arch: 'x64', archive: 'zip', bin: 'node.exe' },
-  'x86_64-unknown-linux-gnu': { platform: 'linux', arch: 'x64', archive: 'tar.gz', bin: 'bin/node' },
-  'aarch64-apple-darwin': { platform: 'darwin', arch: 'arm64', archive: 'tar.gz', bin: 'bin/node' },
-  'x86_64-apple-darwin': { platform: 'darwin', arch: 'x64', archive: 'tar.gz', bin: 'bin/node' },
+  'x86_64-pc-windows-msvc': { platform: 'win32', arch: 'x64', archive: 'auto', bin: 'node.exe' },
+  'x86_64-unknown-linux-gnu': { platform: 'linux', arch: 'x64', archive: 'auto', bin: 'bin/node' },
+  'aarch64-apple-darwin': { platform: 'darwin', arch: 'arm64', archive: 'auto', bin: 'bin/node' },
+  'x86_64-apple-darwin': { platform: 'darwin', arch: 'x64', archive: 'auto', bin: 'bin/node' },
 };
 
 const triple = process.argv[2];
@@ -44,13 +44,18 @@ console.log(`fetch-node-sidecar: downloading Node ${version} for ${triple} from 
 const tmp = `.node-sidecar-${triple}`;
 rmSync(tmp, { recursive: true, force: true });
 mkdirSync(tmp, { recursive: true });
-const archivePath = `${tmp}/node.${spec.archive}`;
+// The manifest is the source of truth for the archive format (Windows assets are .7z, not .zip).
+const ext = file.download_url.endsWith('.7z') ? '7z' : file.download_url.endsWith('.zip') ? 'zip' : 'tar.gz';
+const archivePath = `${tmp}/node.${ext}`;
 
 const res = await fetch(file.download_url);
 if (!res.ok || !res.body) throw new Error(`download failed: ${res.status}`);
 await pipeline(res.body, createWriteStream(archivePath));
 
-if (spec.archive === 'zip') {
+if (ext === '7z') {
+  // 7-Zip ships on GitHub's Windows runners; on Linux/macOS install p7zip (`brew install p7zip`, `apt install p7zip-full`).
+  execFileSync('7z', ['x', '-y', archivePath, `-o${tmp}`], { stdio: 'inherit' });
+} else if (ext === 'zip') {
   execFileSync('unzip', ['-q', archivePath, '-d', tmp]);
 } else {
   execFileSync('tar', ['-xzf', archivePath, '-C', tmp]);

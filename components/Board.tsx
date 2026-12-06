@@ -2,8 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCamera } from '@/lib/camera';
-import { isDesktop, loadBoardStateDesktop, saveBoardStateDesktop, scanMediaDesktop } from '@/lib/desktop';
-import { setDesktopRoot } from '@/lib/urls';
+import {
+  isDesktop,
+  loadBoardStateDesktop,
+  onThumbsDesktop,
+  saveBoardStateDesktop,
+  scanMediaDesktop,
+  startThumbsDesktop,
+} from '@/lib/desktop';
+import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
@@ -46,12 +53,22 @@ export default function Board() {
     (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
+  // native thumbnails arrive in batches from the background job
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | undefined;
+    void onThumbsDesktop(addThumbs).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
     try {
       if (isDesktop()) {
         const d = await scanMediaDesktop();
         setDesktopRoot(d.rootPath || null);
+        resetThumbs();
+        void startThumbsDesktop(d.items.filter((i) => i.kind === 'image').map((i) => i.id));
         setItems(d.items);
         setRootName(d.root);
         setDemo(false);

@@ -6,6 +6,7 @@ fn main() {
         "open_recent",
         "remove_recent",
         "scan_media",
+        "start_thumbs",
         "load_board_state",
         "save_board_state",
     ]);

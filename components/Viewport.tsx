@@ -1,12 +1,12 @@
 'use client';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import type { CameraApi } from '@/lib/camera';
 import type { Cluster } from '@/lib/layout';
 import { TILE_W } from '@/lib/layout';
 import type { MediaItem, Rect } from '@/lib/types';
-import { fileUrl, thumbUrl } from '@/lib/urls';
+import { fileUrl, subscribeThumbs, thumbUrl, thumbVersion } from '@/lib/urls';
 
 export type TileData = { item: MediaItem; rect: Rect; active: boolean; hue: number };
 
@@ -44,6 +44,8 @@ const TileView = memo(
     selected: boolean;
     register: (id: string, el: HTMLElement | null) => void;
   }) {
+    // re-render this tile when native thumbnails arrive
+    useSyncExternalStore(subscribeThumbs, thumbVersion);
     const { item, rect, active, hue } = t;
     const ref = useCallback((el: HTMLDivElement | null) => register(item.id, el), [register, item.id]);
     const isVideo = item.kind === 'video';

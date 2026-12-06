@@ -2,6 +2,8 @@ pub mod media;
 mod state;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -129,6 +131,52 @@ async fn scan_media(app: AppHandle) -> Result<ScanDto, String> {
     })
 }
 
+/// Bumped by every new thumbnail job, so an older job stops as soon as it sees it.
+static THUMB_JOB: AtomicU64 = AtomicU64::new(0);
+const THUMB_WORKERS: usize = 4;
+const THUMB_BATCH: usize = 24;
+const THUMB_PX: u32 = 640;
+
+/// Makes thumbnails for `ids` (image item ids) in the background, using a few
+/// worker threads, and emits `canvas-board://thumbs` with batches of
+/// [id, absolute thumbnail path]. Existing thumbnails are reused from the cache.
+#[tauri::command]
+fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone().ok_or("no folder open")?;
+    let cache = state::cache_dir(&app, &root);
+    let job = THUMB_JOB.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let next = AtomicUsize::new(0);
+        let pending: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+        let current = || THUMB_JOB.load(Ordering::SeqCst) == job;
+        std::thread::scope(|scope| {
+            for _ in 0..THUMB_WORKERS {
+                scope.spawn(|| loop {
+                    if !current() {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(id) = ids.get(i) else { break };
+                    let Some(src) = media::resolve_safe(&root, id) else { continue };
+                    let Some(thumb) = media::thumb(&src, &cache, THUMB_PX) else { continue };
+                    let mut batch = pending.lock().unwrap();
+                    batch.push((id.clone(), thumb.display().to_string()));
+                    if batch.len() >= THUMB_BATCH {
+                        let out = std::mem::take(&mut *batch);
+                        drop(batch);
+                        let _ = app.emit("canvas-board://thumbs", out);
+                    }
+                });
+            }
+        });
+        let rest = std::mem::take(&mut *pending.lock().unwrap());
+        if current() && !rest.is_empty() {
+            let _ = app.emit("canvas-board://thumbs", rest);
+        }
+    });
+    Ok(())
+}
+
 /// Saved board layout (tabs, camera, ...) for the open folder, or null.
 #[tauri::command]
 fn load_board_state(app: AppHandle) -> Option<serde_json::Value> {
@@ -228,6 +276,7 @@ pub fn run() {
             open_recent,
             remove_recent,
             scan_media,
+            start_thumbs,
             load_board_state,
             save_board_state,
         ])

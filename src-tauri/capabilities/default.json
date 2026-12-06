@@ -21,6 +21,7 @@
     "allow-remove-recent",
     "allow-scan-media",
     "allow-load-board-state",
-    "allow-save-board-state"
+    "allow-save-board-state",
+    "allow-start-thumbs"
   ]
 }

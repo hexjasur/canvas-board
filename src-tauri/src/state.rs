@@ -50,6 +50,13 @@ pub fn key_for(path: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
+/// Thumbnail cache for one folder.
+pub fn cache_dir(app: &AppHandle, root: &Path) -> PathBuf {
+    let dir = app_data(app).join("cache").join(key_for(&root.display().to_string()));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
 /// Per-folder board layout file (tabs, camera, ...), in app data.
 pub fn board_state_path(app: &AppHandle, root: &Path) -> PathBuf {
     let dir = app_data(app).join("boards");

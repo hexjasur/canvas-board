@@ -14,7 +14,11 @@
     "dialog:allow-open",
     "shell:allow-open",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    "allow-get-app-state",
+    "allow-pick-folder",
+    "allow-open-recent",
+    "allow-remove-recent"
   ],
   "remote": {
     "urls": [

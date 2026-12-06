@@ -97,3 +97,26 @@ export async function relaunchApp(): Promise<void> {
   const { relaunch } = await import('@tauri-apps/plugin-process');
   await relaunch();
 }
+
+/** Everything the open folder contains, scanned natively by the Rust side. */
+export type ScanResult = {
+  root: string;
+  rootPath: string;
+  count: number;
+  items: import('./types').MediaItem[];
+};
+
+export async function scanMediaDesktop(): Promise<ScanResult> {
+  const { invoke } = await core();
+  return invoke<ScanResult>('scan_media');
+}
+
+export async function loadBoardStateDesktop<T = unknown>(): Promise<T | null> {
+  const { invoke } = await core();
+  return invoke<T | null>('load_board_state');
+}
+
+export async function saveBoardStateDesktop(json: string): Promise<void> {
+  const { invoke } = await core();
+  await invoke('save_board_state', { json });
+}

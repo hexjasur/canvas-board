@@ -7,8 +7,8 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "./dist-placeholder"
+    "beforeBuildCommand": "npm run build:desktop",
+    "frontendDist": "../out"
   },
   "app": {
     "windows": [
@@ -23,7 +23,11 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
     }
   },
   "bundle": {
@@ -32,7 +36,6 @@
     "targets": [
       "nsis",
       "deb",
-      "appimage",
       "dmg"
     ],
     "icon": [
@@ -42,14 +45,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": {
-      "../.next-standalone/": "server/"
-    },
-    "externalBin": [
-      "binaries/node"
-    ],
     "category": "Utility",
-    "copyright": "Copyright © 2026 Jasurbek Haydarov",
+    "copyright": "Copyright \u00a9 2026 Jasurbek Haydarov",
     "publisher": "Jasurbek Haydarov",
     "homepage": "https://github.com/hexjasur/canvas-board",
     "shortDescription": "Infinite canvas for browsing your image and video folders",

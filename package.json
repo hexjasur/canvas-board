@@ -10,7 +10,8 @@
     "smoke": "node scripts/smoke.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "build:desktop": "node scripts/desktop-build.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

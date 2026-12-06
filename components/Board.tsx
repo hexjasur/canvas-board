@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCamera } from '@/lib/camera';
-import { isDesktop } from '@/lib/desktop';
+import { isDesktop, loadBoardStateDesktop, saveBoardStateDesktop, scanMediaDesktop } from '@/lib/desktop';
+import { setDesktopRoot } from '@/lib/urls';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
@@ -48,6 +49,15 @@ export default function Board() {
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
     try {
+      if (isDesktop()) {
+        const d = await scanMediaDesktop();
+        setDesktopRoot(d.rootPath || null);
+        setItems(d.items);
+        setRootName(d.root);
+        setDemo(false);
+        setStatus('ready');
+        return;
+      }
       const r = await fetch(`/api/media${refresh ? '?refresh=1' : ''}`);
       if (!r.ok) throw new Error(String(r.status));
       const j = await r.json();
@@ -83,7 +93,9 @@ export default function Board() {
     (async () => {
       let s: Persisted | null = null;
       try {
-        s = await (await fetch('/api/state')).json();
+        s = isDesktop()
+          ? await loadBoardStateDesktop<Persisted>()
+          : await (await fetch('/api/state')).json();
       } catch {
         /* offline */
       }
@@ -132,7 +144,11 @@ export default function Board() {
       } catch {
         /* quota */
       }
-      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+      if (isDesktop()) {
+        saveBoardStateDesktop(body).catch(() => {});
+      } else {
+        fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+      }
     }, 600);
   }, []);
   useEffect(() => {

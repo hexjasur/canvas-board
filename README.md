@@ -67,12 +67,13 @@ npm install
 npm run desktop:dev     # runs the Next dev server + opens the Tauri window
 ```
 
-`npm run desktop:build` produces a local installer the same way CI does, but needs a Node sidecar binary first (CI downloads this automatically — see [Releasing](#releasing)):
+`npm run desktop:build` produces a local installer the same way CI does:
 
 ```bash
-node scripts/fetch-node-sidecar.mjs x86_64-unknown-linux-gnu   # or your platform's target triple
 npm run desktop:build
 ```
+
+The desktop app is a static build (`npm run build:desktop`) served by Tauri. It has no Node server; scanning, thumbnails and saved layouts run in Rust.
 
 ## Quick start
 

@@ -58,7 +58,7 @@ canvas-board also ships as a native desktop app (Windows, macOS, Linux) built wi
 - **System tray**: closing the window keeps the app running in the tray; the tray menu can show the window, check for updates, or quit.
 - **Auto-update**: checks a few seconds after launch and via the tray menu; downloads, verifies the signature, and offers a one-click restart to install.
 
-Download the installer for your OS from the [latest release](https://github.com/hexjasur/canvas-board/releases/latest).
+Download the installer for your OS from the [latest release](https://github.com/hexjasur/canvas-board/releases/latest). Windows (`.exe`), macOS (`.dmg`, Apple Silicon) and Linux (`.deb`) are published. Auto-update works on Windows and macOS; on Linux, update by installing the newer `.deb`.
 
 ### Desktop development
 

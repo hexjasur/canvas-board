@@ -66,6 +66,8 @@ export type UpdateStatus =
 /** Checks for an update and, if one exists, downloads + installs it, reporting progress via `onStatus`. */
 export async function checkForUpdate(onStatus: (s: UpdateStatus) => void): Promise<void> {
   if (!isDesktop()) return;
+  // Linux ships as .deb, and Tauri's updater only supports AppImage there, so no update check.
+  if (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) return;
   try {
     const { check } = await import('@tauri-apps/plugin-updater');
     const update = await check();

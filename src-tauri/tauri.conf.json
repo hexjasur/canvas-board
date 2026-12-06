@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Canvas Board",
   "mainBinaryName": "canvas-board",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "uz.hexjasur.canvasboard",
   "build": {
     "beforeDevCommand": "npm run dev",

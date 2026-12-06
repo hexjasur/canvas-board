@@ -78,11 +78,36 @@ pub fn spawn(app: &AppHandle, root: &Path) -> Result<(CommandChild, u16), String
 
     // Drain the sidecar's stdio on a background thread so its pipes never
     // fill up and stall the process; forward stderr to our own log.
+    // Also append the server's output to <app data>/server.log so a failed start
+    // can be diagnosed from the installed app (no console window on Windows).
+    let log_path = app
+        .path()
+        .app_data_dir()
+        .expect("app data dir is always available")
+        .join("server.log");
+    let _ = std::fs::create_dir_all(log_path.parent().unwrap());
     tauri::async_runtime::spawn(async move {
+        use std::io::Write;
         use tauri_plugin_shell::process::CommandEvent;
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).ok();
+        if let Some(f) = log.as_mut() {
+            let _ = writeln!(f, "--- server start on port {port} ---");
+        }
         while let Some(event) = rx.recv().await {
-            if let CommandEvent::Stderr(line) = event {
-                eprintln!("[canvas-board server] {}", String::from_utf8_lossy(&line));
+            let (tag, line) = match event {
+                CommandEvent::Stderr(l) => ("stderr", l),
+                CommandEvent::Stdout(l) => ("stdout", l),
+                CommandEvent::Error(e) => ("error", e.into_bytes()),
+                CommandEvent::Terminated(t) => {
+                    let msg = format!("terminated code={:?} signal={:?}", t.code, t.signal);
+                    ("exit", msg.into_bytes())
+                }
+                _ => continue,
+            };
+            let text = String::from_utf8_lossy(&line).to_string();
+            eprintln!("[canvas-board server] {text}");
+            if let Some(f) = log.as_mut() {
+                let _ = writeln!(f, "[{tag}] {text}");
             }
         }
     });

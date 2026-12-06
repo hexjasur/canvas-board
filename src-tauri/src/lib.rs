@@ -1,3 +1,4 @@
+pub mod media;
 mod server;
 mod state;
 

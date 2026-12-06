@@ -89,6 +89,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # npm is the package manager for this repo (package-lock.json). Pin the
+          # CLI invocation so tauri-action doesn't guess from lockfiles.
+          tauriScript: npx tauri
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: 'Canvas Board ${{ inputs.tag || github.ref_name }}'
           releaseDraft: false

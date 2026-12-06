@@ -7,7 +7,10 @@ import type { MediaItem } from './types';
 sharp.cache(false); // don't keep file handles open (matters on Windows)
 sharp.concurrency(2);
 
-export const stateDir = path.join(process.cwd(), '.canvas-board');
+// The desktop app points this at a writable per-folder cache dir. Without it the
+// default (inside the app's install folder) is often read-only, so dims and
+// thumbnails were never saved and every launch re-scanned from scratch.
+export const stateDir = process.env.CANVAS_STATE_DIR || path.join(process.cwd(), '.canvas-board');
 
 const IMG = new Set(config.imageExt);
 const VID = new Set(config.videoExt);

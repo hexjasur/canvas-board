@@ -27,6 +27,19 @@ fn wait_for_port(port: u16, timeout: Duration) -> bool {
     false
 }
 
+/// Per-folder cache directory in the app data folder (always writable), so
+/// each media root keeps its own dims/thumbnail cache.
+fn cache_dir_for(app: &AppHandle, root: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    root.display().to_string().hash(&mut h);
+    app.path()
+        .app_data_dir()
+        .expect("app data dir is always available")
+        .join("cache")
+        .join(format!("{:016x}", h.finish()))
+}
+
 fn server_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .resource_dir()
@@ -42,6 +55,8 @@ fn server_dir(app: &AppHandle) -> PathBuf {
 pub fn spawn(app: &AppHandle, root: &Path) -> Result<(CommandChild, u16), String> {
     let port = free_port();
     let dir = server_dir(app);
+    let cache_dir = cache_dir_for(app, root);
+    let _ = std::fs::create_dir_all(&cache_dir);
 
     let sidecar = app
         .shell()
@@ -56,6 +71,7 @@ pub fn spawn(app: &AppHandle, root: &Path) -> Result<(CommandChild, u16), String
             ("MEDIA_ROOT", root.display().to_string()),
             // the desktop app never shows demo templates; it asks for a folder instead
             ("CANVAS_DEMO", "off".to_string()),
+            ("CANVAS_STATE_DIR", cache_dir.display().to_string()),
         ]);
 
     let (mut rx, child) = sidecar.spawn().map_err(|e| e.to_string())?;

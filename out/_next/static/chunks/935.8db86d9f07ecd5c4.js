@@ -1,1 +1,0 @@
-"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[935],{5935:(e,s,a)=>{a.d(s,{relaunch:()=>c});var n=a(3516);async function c(){await (0,n.invoke)("plugin:process|restart")}}}]);

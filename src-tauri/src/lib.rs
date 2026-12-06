@@ -228,12 +228,13 @@ pub fn run() {
             // not.
             let boot_handle = handle.clone();
             std::thread::spawn(move || {
-                let root = {
+                // Every launch starts with no active folder (recents are kept), so the
+                // picker is shown; the user chooses what to open.
+                {
                     let shared = boot_handle.state::<Shared>();
-                    let st = shared.lock().unwrap();
-                    st.root.clone()
+                    shared.lock().unwrap().root = None;
                 }
-                .unwrap_or_else(|| state::placeholder_root(&boot_handle));
+                let root = state::placeholder_root(&boot_handle);
 
                 match server::spawn(&boot_handle, &root) {
                     Ok((child, port)) => {

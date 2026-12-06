@@ -12,68 +12,112 @@ const fmtAgo = (ts: number) => {
 };
 
 /**
- * Desktop-only overlay shown over the (already visible, demo-mode) board
- * until a real folder has been chosen. Dropping a folder anywhere on the
- * window works too — the native handler lives in Rust and this component
- * just reacts to the `root-changed` event it fires.
+ * Desktop-only folder picker. Opens on every launch (and from the header's folder button).
+ * Shows recent folders in a small modal; "Choose folder…" opens the native dialog; dropping a
+ * folder anywhere on the window also works (handled in Rust, announced via `root-changed`).
+ * Closing is only possible once a folder is active.
  */
-export default function FolderGate({ onReady }: { onReady: (s: AppStateDto) => void }) {
+export default function FolderGate({
+  open,
+  onClose,
+  onChanged,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
   const [state, setState] = useState<AppStateDto | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isDesktop()) return;
-    import('@/lib/desktop').then(({ getAppState }) =>
-      getAppState().then((s) => {
+    let un: (() => void) | undefined;
+    import('@/lib/desktop').then(async ({ getAppState, onRootChanged: listen }) => {
+      setState(await getAppState());
+      un = await listen((s) => {
         setState(s);
-        setOpen(!!s && !s.root);
-      }),
-    );
-    const un = onRootChanged((s) => {
-      setState(s);
-      setBusy(false);
-      if (s.root) {
-        setOpen(false);
-        onReady(s);
-      }
+        setBusy(false);
+        onChanged();
+      });
     });
-    return () => {
-      void un.then((f) => f());
-    };
+    return () => un?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // refresh recents every time the modal opens
+  useEffect(() => {
+    if (!open || !isDesktop()) return;
+    import('@/lib/desktop').then(({ getAppState }) => getAppState().then((s) => s && setState(s)));
+    setError(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const kd = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && state?.root) onClose();
+    };
+    window.addEventListener('keydown', kd);
+    return () => window.removeEventListener('keydown', kd);
+  }, [open, state?.root, onClose]);
 
   if (!isDesktop() || !open) return null;
 
   const choose = async () => {
     setBusy(true);
-    const s = await pickFolder();
-    if (!s) setBusy(false); // user cancelled the dialog
+    setError(null);
+    try {
+      const s = await pickFolder();
+      if (!s) setBusy(false); // dialog cancelled
+    } catch (e) {
+      setBusy(false);
+      setError(String(e));
+    }
   };
+
   const openOne = async (path: string) => {
     setBusy(true);
-    await openRecent(path);
+    setError(null);
+    try {
+      const s = await openRecent(path);
+      if (!s) setBusy(false);
+    } catch (e) {
+      setBusy(false);
+      setError(String(e));
+    }
   };
 
   return (
-    <div className="gate">
-      <div className="gatecard">
-        <div className="gatelogo">▣</div>
-        <h2>Choose a folder to browse</h2>
-        <p className="dim">Pick any folder of images and videos, or drop one anywhere on this window.</p>
+    <div className="gate" onClick={() => state?.root && onClose()}>
+      <div className="gatecard" onClick={(e) => e.stopPropagation()}>
+        <div className="gatetop">
+          <div className="gatelogo">▣</div>
+          <div>
+            <h2>Open a folder</h2>
+            <p className="dim">Images and videos in it appear on the canvas.</p>
+          </div>
+          {state?.root && (
+            <button className="gatex big" onClick={onClose} title="Close (Esc)">
+              ×
+            </button>
+          )}
+        </div>
+
         <button className="gatebtn" onClick={choose} disabled={busy}>
           {busy ? 'Opening…' : 'Choose folder…'}
         </button>
+        <p className="gatehint dim">or drop a folder anywhere on this window</p>
+
         {!!state?.recents.length && (
           <div className="gaterecents">
-            <div className="gatehead">Recent</div>
+            <div className="gatehead">Recent folders</div>
             {state.recents.map((r) => (
               <div key={r.path} className="gaterow">
                 <button className="gatename" onClick={() => openOne(r.path)} disabled={busy} title={r.path}>
-                  {r.name}
+                  <b>{r.name}</b>
+                  <small>{r.path}</small>
                 </button>
-                <span className="dim">{fmtAgo(r.lastOpened)}</span>
+                <span className="gatetime">{fmtAgo(r.lastOpened)}</span>
                 <button
                   className="gatex"
                   title="Remove from recents"
@@ -89,6 +133,7 @@ export default function FolderGate({ onReady }: { onReady: (s: AppStateDto) => v
             ))}
           </div>
         )}
+        {error && <p className="gateerr">{error}</p>}
       </div>
     </div>
   );

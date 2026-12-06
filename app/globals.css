@@ -156,3 +156,20 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 .update-toast { position: absolute; right: 14px; top: 68px; z-index: 90; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); font: 12px var(--mono); }
 .update-toast button { padding: 3px 10px; border-radius: 7px; background: var(--acc); color: #000; font-weight: 600; }
+
+/* folder picker v2 */
+.foldbtn { width: auto; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); }
+.foldbtn span { color: var(--dim); }
+.gatetop { display: flex; align-items: flex-start; gap: 12px; text-align: left; margin-bottom: 16px; }
+.gatetop h2 { margin: 2px 0 2px; font-size: 16px; text-align: left; }
+.gatetop p { margin: 0; text-align: left; }
+.gatetop .gatelogo { margin: 0; }
+.gatex.big { margin-left: auto; font-size: 22px; line-height: 1; width: 28px; height: 28px; border-radius: 8px; }
+.gatehint { margin: 8px 0 0; text-align: center; font-size: 12px; }
+.gatename { display: flex; flex-direction: column; align-items: flex-start; height: auto; padding: 5px 6px; }
+.gatename b { font-weight: 500; }
+.gatename small { color: var(--dim); font: 11px var(--mono); max-width: 290px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gaterow { height: auto; }
+.gatetime { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
+.gateerr { margin: 12px 0 0; color: #ff8a80; font: 12px var(--mono); word-break: break-word; }
+.gatecard { width: min(440px, 92vw); }

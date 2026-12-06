@@ -54,6 +54,8 @@ pub fn spawn(app: &AppHandle, root: &Path) -> Result<(CommandChild, u16), String
             ("HOSTNAME", "127.0.0.1".to_string()),
             ("NODE_ENV", "production".to_string()),
             ("MEDIA_ROOT", root.display().to_string()),
+            // the desktop app never shows demo templates; it asks for a folder instead
+            ("CANVAS_DEMO", "off".to_string()),
         ]);
 
     let (mut rx, child) = sidecar.spawn().map_err(|e| e.to_string())?;

@@ -9,6 +9,9 @@ import type { MediaItem } from './types';
  */
 export const DEMO_PREFIX = '__demo__/';
 
+/** Website / Docker: on by default. Desktop app sets CANVAS_DEMO=off and asks for a folder instead. */
+export const demoEnabled = () => process.env.CANVAS_DEMO !== 'off';
+
 const THEMES = [
   { name: 'Aurora', n: 26, hues: [150, 190, 270] },
   { name: 'Dusk', n: 22, hues: [330, 20, 265] },

@@ -24,17 +24,17 @@
     ],
     "security": {
       "csp": null
-    },
-    "trayIcon": {
-      "iconPath": "icons/tray.png",
-      "iconAsTemplate": false,
-      "tooltip": "Canvas Board"
     }
   },
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": ["nsis", "deb", "appimage", "dmg"],
+    "targets": [
+      "nsis",
+      "deb",
+      "appimage",
+      "dmg"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -45,7 +45,9 @@
     "resources": {
       "../.next-standalone/": "server/"
     },
-    "externalBin": ["binaries/node"],
+    "externalBin": [
+      "binaries/node"
+    ],
     "category": "Utility",
     "copyright": "Copyright © 2026 Jasurbek Haydarov",
     "publisher": "Jasurbek Haydarov",
@@ -53,12 +55,16 @@
     "shortDescription": "Infinite canvas for browsing your image and video folders",
     "longDescription": "Canvas Board is a desktop app for browsing every image and video in a folder on one infinite, pannable, zoomable canvas. Arrange items into tabs, fly through them in a 3D gallery, and pick up right where you left off with recent folders.",
     "linux": {
-      "deb": { "depends": [] }
+      "deb": {
+        "depends": []
+      }
     },
     "windows": {
       "nsis": {
         "installMode": "both",
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "sidebarImage": "icons/installer/sidebar.bmp",
+        "headerImage": "icons/installer/header.bmp"
       }
     }
   },

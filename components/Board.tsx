@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCamera } from '@/lib/camera';
+import { isDesktop } from '@/lib/desktop';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
@@ -22,6 +23,8 @@ export default function Board() {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [rootName, setRootName] = useState('');
   const [demo, setDemo] = useState(false);
+  const [desk, setDesk] = useState(false);
+  const [folderOpen, setFolderOpen] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
@@ -58,6 +61,13 @@ export default function Board() {
   }, []);
 
   const camerasRef = useRef<Record<string, Camera>>({});
+
+  useEffect(() => {
+    if (isDesktop()) {
+      setDesk(true);
+      setFolderOpen(true);
+    }
+  }, []);
 
   useEffect(() => {
     void loadMedia();
@@ -376,16 +386,27 @@ export default function Board() {
             <button className={mode === '3d' ? 'on' : ''} onClick={() => setMode('3d')}>3D</button>
           </div>
           <button className={`ico${persist.blur ? ' on' : ''}`} title="Blur thumbnails (B)" onClick={() => update((p) => ({ ...p, blur: !p.blur }))}>◐</button>
+          {desk && (
+            <button className="ico foldbtn" title="Open folder" onClick={() => setFolderOpen(true)}>
+              ▤ <span>folder</span>
+            </button>
+          )}
           <button className="ico" title="Rescan folders" onClick={() => void loadMedia(true).then(() => say('Rescanned'))}>↻</button>
           <button className="ico" title="Shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         </div>
       </header>
 
       {status === 'loading' && <div className="center">scanning…</div>}
-      {status === 'ready' && !items.length && (
+      {status === 'ready' && !items.length && !desk && (
         <div className="center">
           <p>No images found under the media root.</p>
           <p className="dim">Set MEDIA_ROOT or edit board.config.ts</p>
+        </div>
+      )}
+      {status === 'ready' && !items.length && desk && !folderOpen && (
+        <div className="center">
+          <p>This folder is empty.</p>
+          <button onClick={() => setFolderOpen(true)}>Open another folder</button>
         </div>
       )}
 
@@ -427,7 +448,16 @@ export default function Board() {
       )}
 
       {lbId && lbIndex >= 0 && <Lightbox list={lbList} index={lbIndex} onIndex={(i) => setLbId(lbList[i].id)} onClose={() => setLbId(null)} />}
-      <FolderGate onReady={() => void loadMedia(true)} />
+      {desk && (
+        <FolderGate
+          open={folderOpen}
+          onClose={() => setFolderOpen(false)}
+          onChanged={() => {
+            setFolderOpen(false);
+            void loadMedia(true);
+          }}
+        />
+      )}
       <UpdateToast />
       {toast && <div className="toast">{toast}</div>}
       {help && (

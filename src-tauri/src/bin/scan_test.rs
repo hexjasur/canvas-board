@@ -12,7 +12,9 @@ fn main() {
     let thumbs: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
 
     let t = Instant::now();
-    let items = media::scan(Path::new(root));
+    let out = media::scan(Path::new(root), media::DESKTOP_IGNORE);
+    let items = out.items;
+    println!("unreadable entries: {}, truncated: {}", out.unreadable, out.truncated);
     let images = items.iter().filter(|i| i.kind == "image").count();
     println!("scanned {} items ({} images, {} videos) in {:?}", items.len(), images, items.len() - images, t.elapsed());
     for it in items.iter().take(5) {

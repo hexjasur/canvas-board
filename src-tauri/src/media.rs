@@ -11,10 +11,9 @@ use walkdir::WalkDir;
 
 pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "tif", "tiff", "svg"];
 pub const VIDEO_EXT: &[&str] = &["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
-const IGNORE_DIRS: &[&str] = &[
-    "node_modules", ".git", ".next", "canvas-board", "__pycache__",
-    "cache", "saves", "libs", "gui",
-];
+/// Folders skipped on desktop. Deliberately short: names like "cache" or "gui"
+/// are common in ordinary photo folders, so they are not skipped here.
+pub const DESKTOP_IGNORE: &[&str] = &["node_modules", ".git", "__pycache__", "canvas-board"];
 pub const MAX_FILES: usize = 20_000;
 
 #[derive(Clone, Serialize)]
@@ -25,6 +24,8 @@ pub struct MediaItem {
     pub name: String,
     /// posix dir relative to root ('' = root)
     pub folder: String,
+    /// absolute path with the OS's own separators (used for asset URLs)
+    pub path: String,
     pub kind: &'static str,
     pub w: u32,
     pub h: u32,
@@ -34,27 +35,40 @@ pub struct MediaItem {
 
 /// Lists every image and video under `root`. Image sizes come from the file
 /// header only, so this stays fast even for large folders.
-pub fn scan(root: &Path) -> Vec<MediaItem> {
+pub struct ScanOutput {
+    pub items: Vec<MediaItem>,
+    /// entries that could not be read (permissions, broken links, ...)
+    pub unreadable: usize,
+    /// true when MAX_FILES cut the scan short
+    pub truncated: bool,
+}
+
+pub fn scan(root: &Path, ignore: &[&str]) -> ScanOutput {
     let mut items = Vec::new();
+    let mut unreadable = 0usize;
+    let mut truncated = false;
     let walker = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| {
-        if e.depth() == 0 {
+        if e.depth() == 0 || !e.file_type().is_dir() {
             return true;
         }
         let name = e.file_name().to_string_lossy();
-        if name.starts_with('.') {
-            return false;
-        }
-        if e.file_type().is_dir() {
-            return !IGNORE_DIRS.iter().any(|d| d.eq_ignore_ascii_case(&name));
-        }
-        true
+        // hidden folders (".thumbnails", ".git", ...) are skipped
+        !name.starts_with('.') && !ignore.iter().any(|d| d.eq_ignore_ascii_case(&name))
     });
 
-    for entry in walker.filter_map(Result::ok) {
+    for entry in walker {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
         if items.len() >= MAX_FILES {
+            truncated = true;
             break;
         }
         let path = entry.path();
@@ -75,7 +89,10 @@ pub fn scan(root: &Path) -> Vec<MediaItem> {
         };
         let meta = match entry.metadata() {
             Ok(m) => m,
-            Err(_) => continue,
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         let (w, h) = if kind == "video" {
             (1280, 720)
@@ -86,6 +103,7 @@ pub fn scan(root: &Path) -> Vec<MediaItem> {
         items.push(MediaItem {
             name: rel[slash.map(|i| i + 1).unwrap_or(0)..].to_string(),
             folder: slash.map(|i| rel[..i].to_string()).unwrap_or_default(),
+            path: path.display().to_string(),
             id: rel,
             kind,
             w,
@@ -100,7 +118,7 @@ pub fn scan(root: &Path) -> Vec<MediaItem> {
         });
     }
     items.sort_by(|a, b| natural_key(&a.id).cmp(&natural_key(&b.id)));
-    items
+    ScanOutput { items, unreadable, truncated }
 }
 
 /// Sort key that compares digit runs numerically ("img2" < "img10").
@@ -156,12 +174,19 @@ pub fn thumb(src: &Path, cache_dir: &Path, max: u32) -> Option<PathBuf> {
         format!("{:016x}.jpg", h.finish())
     };
     let out = cache_dir.join("thumbs").join(key);
-    if out.exists() {
+    // a non-empty file is a finished thumbnail (writes below are atomic)
+    if fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
         return Some(out);
     }
     fs::create_dir_all(out.parent()?).ok()?;
     let img = image::open(src).ok()?;
     let small = img.thumbnail(max, max).to_rgb8();
-    small.save_with_format(&out, image::ImageFormat::Jpeg).ok()?;
+    // write to a temp name, then rename: the webview never sees a half-written JPEG
+    let tmp = out.with_extension(format!("{}.part", std::process::id()));
+    small.save_with_format(&tmp, image::ImageFormat::Jpeg).ok()?;
+    if fs::rename(&tmp, &out).is_err() {
+        let _ = fs::remove_file(&out);
+        fs::rename(&tmp, &out).ok()?;
+    }
     Some(out)
 }

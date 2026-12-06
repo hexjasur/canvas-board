@@ -24,12 +24,36 @@ type Props = {
 
 /* ------------------------------------------------------------------ tiles */
 
-function HiImg({ item, w }: { item: MediaItem; w: 640 | 1280 }) {
-  const [on, setOn] = useState(false);
+/** Thumbnail with a fallback: if the thumbnail fails to load, show the original file. */
+function ThumbImg({
+  item,
+  w,
+  className,
+  onLoad,
+}: {
+  item: MediaItem;
+  w: 256 | 640 | 1280;
+  className: string;
+  onLoad?: () => void;
+}) {
+  const [useOriginal, setUseOriginal] = useState(false);
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className={`hi${on ? ' on' : ''}`} src={thumbUrl(item, w)} alt="" draggable={false} decoding="async" onLoad={() => setOn(true)} />
+    <img
+      className={className}
+      src={useOriginal ? fileUrl(item) : thumbUrl(item, w)}
+      alt=""
+      draggable={false}
+      decoding="async"
+      onLoad={onLoad}
+      onError={() => setUseOriginal(true)}
+    />
   );
+}
+
+function HiImg({ item, w }: { item: MediaItem; w: 640 | 1280 }) {
+  const [on, setOn] = useState(false);
+  return <ThumbImg item={item} w={w} className={`hi${on ? ' on' : ''}`} onLoad={() => setOn(true)} />;
 }
 
 const TileView = memo(
@@ -64,7 +88,7 @@ const TileView = memo(
           {lod > 0 && !isVideo && (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="lo" src={thumbUrl(item, 256)} alt="" draggable={false} decoding="async" />
+              <ThumbImg item={item} w={256} className="lo" />
               {lod >= 2 && <HiImg key={lod} item={item} w={lod >= 3 ? 1280 : 640} />}
             </>
           )}

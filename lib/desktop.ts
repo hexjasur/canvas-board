@@ -104,6 +104,8 @@ export type ScanResult = {
   rootPath: string;
   count: number;
   items: import('./types').MediaItem[];
+  unreadable: number;
+  truncated: boolean;
 };
 
 export async function scanMediaDesktop(): Promise<ScanResult> {

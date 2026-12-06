@@ -3,10 +3,7 @@ import { isDesktop } from './desktop';
 import type { MediaItem } from './types';
 
 /** Full path of the open folder on desktop (set after each scan). */
-let desktopRoot: string | null = null;
-export const setDesktopRoot = (p: string | null) => {
-  desktopRoot = p;
-};
+export const setDesktopRoot = (_p: string | null) => {};
 
 /* Desktop thumbnails: the Rust side makes them in the background and reports
    [id, path] batches; tiles subscribe and re-render when a batch arrives. */
@@ -31,8 +28,7 @@ export function resetThumbs() {
   subs.forEach((f) => f());
 }
 
-const local = (it: MediaItem) =>
-  isDesktop() && desktopRoot ? convertFileSrc(`${desktopRoot}/${it.id}`) : null;
+const local = (it: MediaItem) => (isDesktop() && it.path ? convertFileSrc(it.path) : null);
 
 export const fileUrl = (it: MediaItem) =>
   local(it) ?? `/api/file?p=${encodeURIComponent(it.id)}&v=${it.mtime}`;

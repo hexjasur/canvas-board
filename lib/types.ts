@@ -6,6 +6,8 @@ export type MediaItem = {
   name: string;
   /** posix dir relative to root ('' = root) */
   folder: string;
+  /** absolute path on disk (desktop only) */
+  path?: string;
   kind: MediaKind;
   /** natural size in px (0 = unknown) */
   w: number;

@@ -29,6 +29,8 @@ struct ScanDto {
     root_path: String,
     count: usize,
     items: Vec<media::MediaItem>,
+    unreadable: usize,
+    truncated: bool,
 }
 
 fn to_dto(s: &AppState) -> AppStateDto {
@@ -48,9 +50,15 @@ fn name_of(p: &Path) -> String {
 /// Lets the webview read files under `path` through the asset protocol
 /// (convertFileSrc). Only folders the user actually opened are added.
 fn allow_assets(app: &AppHandle, path: &Path) -> Result<(), String> {
-    app.asset_protocol_scope()
-        .allow_directory(path, true)
-        .map_err(|e| e.to_string())
+    let scope = app.asset_protocol_scope();
+    scope.allow_directory(path, true).map_err(|e| e.to_string())?;
+    // thumbnails live in the app cache, which the webview must be able to read too
+    if let Ok(dir) = app.path().app_data_dir() {
+        let cache = dir.join("cache");
+        let _ = std::fs::create_dir_all(&cache);
+        scope.allow_directory(&cache, true).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Opens `path` as the current folder: remembers it as the most recent one,
@@ -117,17 +125,26 @@ fn remove_recent(app: AppHandle, path: String, shared: State<'_, Shared>) -> App
 async fn scan_media(app: AppHandle) -> Result<ScanDto, String> {
     let root = app.state::<Shared>().lock().unwrap().root.clone();
     let Some(root) = root else {
-        return Ok(ScanDto { root: String::new(), root_path: String::new(), count: 0, items: vec![] });
+        return Ok(ScanDto {
+            root: String::new(),
+            root_path: String::new(),
+            count: 0,
+            items: vec![],
+            unreadable: 0,
+            truncated: false,
+        });
     };
     let scan_root = root.clone();
-    let items = tauri::async_runtime::spawn_blocking(move || media::scan(&scan_root))
+    let out = tauri::async_runtime::spawn_blocking(move || media::scan(&scan_root, media::DESKTOP_IGNORE))
         .await
         .map_err(|e| e.to_string())?;
     Ok(ScanDto {
         root: name_of(&root),
         root_path: root.display().to_string(),
-        count: items.len(),
-        items,
+        count: out.items.len(),
+        items: out.items,
+        unreadable: out.unreadable,
+        truncated: out.truncated,
     })
 }
 

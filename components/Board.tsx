@@ -66,6 +66,15 @@ export default function Board() {
     if (isDesktop()) {
       setDesk(true);
       setFolderOpen(true);
+      // The desktop app has no browser context menu: right-click is for panning and
+      // dragging on the board. Text fields keep the normal menu (copy/paste).
+      const block = (e: MouseEvent) => {
+        const t = e.target as HTMLElement | null;
+        if (t?.closest('input, textarea, [contenteditable="true"]')) return;
+        e.preventDefault();
+      };
+      document.addEventListener('contextmenu', block);
+      return () => document.removeEventListener('contextmenu', block);
     }
   }, []);
 

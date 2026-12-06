@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCamera } from '@/lib/camera';
-import { isDesktop } from '@/lib/desktop';
+import {
+  isDesktop,
+  loadBoardStateDesktop,
+  onThumbsDesktop,
+  saveBoardStateDesktop,
+  scanMediaDesktop,
+  startThumbsDesktop,
+} from '@/lib/desktop';
+import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
@@ -45,9 +53,28 @@ export default function Board() {
     (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
+  // native thumbnails arrive in batches from the background job
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | undefined;
+    void onThumbsDesktop(addThumbs).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
     try {
+      if (isDesktop()) {
+        const d = await scanMediaDesktop();
+        setDesktopRoot(d.rootPath || null);
+        resetThumbs();
+        void startThumbsDesktop(d.items.filter((i) => i.kind === 'image').map((i) => i.id));
+        setItems(d.items);
+        setRootName(d.root);
+        setDemo(false);
+        setStatus('ready');
+        return;
+      }
       const r = await fetch(`/api/media${refresh ? '?refresh=1' : ''}`);
       if (!r.ok) throw new Error(String(r.status));
       const j = await r.json();
@@ -66,6 +93,15 @@ export default function Board() {
     if (isDesktop()) {
       setDesk(true);
       setFolderOpen(true);
+      // The desktop app has no browser context menu: right-click is for panning and
+      // dragging on the board. Text fields keep the normal menu (copy/paste).
+      const block = (e: MouseEvent) => {
+        const t = e.target as HTMLElement | null;
+        if (t?.closest('input, textarea, [contenteditable="true"]')) return;
+        e.preventDefault();
+      };
+      document.addEventListener('contextmenu', block);
+      return () => document.removeEventListener('contextmenu', block);
     }
   }, []);
 
@@ -74,7 +110,9 @@ export default function Board() {
     (async () => {
       let s: Persisted | null = null;
       try {
-        s = await (await fetch('/api/state')).json();
+        s = isDesktop()
+          ? await loadBoardStateDesktop<Persisted>()
+          : await (await fetch('/api/state')).json();
       } catch {
         /* offline */
       }
@@ -123,7 +161,11 @@ export default function Board() {
       } catch {
         /* quota */
       }
-      fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+      if (isDesktop()) {
+        saveBoardStateDesktop(body).catch(() => {});
+      } else {
+        fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
+      }
     }, 600);
   }, []);
   useEffect(() => {

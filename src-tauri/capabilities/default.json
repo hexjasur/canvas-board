@@ -18,12 +18,10 @@
     "allow-get-app-state",
     "allow-pick-folder",
     "allow-open-recent",
-    "allow-remove-recent"
-  ],
-  "remote": {
-    "urls": [
-      "http://127.0.0.1:*/*",
-      "http://localhost:*/*"
-    ]
-  }
+    "allow-remove-recent",
+    "allow-scan-media",
+    "allow-load-board-state",
+    "allow-save-board-state",
+    "allow-start-thumbs"
+  ]
 }

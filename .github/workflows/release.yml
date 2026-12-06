@@ -31,17 +31,14 @@ jobs:
             name: Windows (x64)
             rust-target: x86_64-pc-windows-msvc
             bundles: nsis
-            sidecar-triple: x86_64-pc-windows-msvc
           - platform: macos-latest
             name: macOS (Apple Silicon)
             rust-target: aarch64-apple-darwin
             bundles: app,dmg
-            sidecar-triple: aarch64-apple-darwin
           - platform: ubuntu-22.04
             name: Linux (x64)
             rust-target: x86_64-unknown-linux-gnu
             bundles: deb
-            sidecar-triple: x86_64-unknown-linux-gnu
 
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
@@ -71,9 +68,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Fetch Node sidecar (${{ matrix.sidecar-triple }})
-        run: node scripts/fetch-node-sidecar.mjs ${{ matrix.sidecar-triple }}
 
       - name: Verify updater signing key is configured
         shell: bash

@@ -1,14 +1,14 @@
-mod server;
+pub mod media;
 mod state;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WindowEvent,
-};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent};
 
 use state::{AppState, RecentEntry, Shared};
 
@@ -20,56 +20,59 @@ struct AppStateDto {
     recents: Vec<RecentEntry>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanDto {
+    /// folder name (shown in the header)
+    root: String,
+    /// full path; the frontend turns item ids into file URLs with it
+    root_path: String,
+    count: usize,
+    items: Vec<media::MediaItem>,
+}
+
 fn to_dto(s: &AppState) -> AppStateDto {
     AppStateDto {
         root: s.root.as_ref().map(|p| p.display().to_string()),
-        root_name: s.root.as_ref().map(|p| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.display().to_string())
-        }),
+        root_name: s.root.as_ref().map(|p| name_of(p)),
         recents: s.recents.clone(),
     }
 }
 
-/// Shared by the `pick_folder` / `open_recent` commands and by the
-/// window's native drag-and-drop handler: kills the previous bundled
-/// server, starts a new one rooted at `path`, persists it as the current
-/// + most-recent folder, and points the window at the fresh server once
-/// it is ready. Runs synchronously (a few hundred ms to a couple of
-/// seconds) — callers invoke it off the main thread.
+fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// Lets the webview read files under `path` through the asset protocol
+/// (convertFileSrc). Only folders the user actually opened are added.
+fn allow_assets(app: &AppHandle, path: &Path) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_directory(path, true)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens `path` as the current folder: remembers it as the most recent one,
+/// allows asset access to it, and tells the frontend to rescan.
 fn switch_folder(app: &AppHandle, path: PathBuf) -> Result<AppStateDto, String> {
     if !path.is_dir() {
         return Err("That path is not a folder.".into());
     }
+    allow_assets(app, &path)?;
 
     let shared = app.state::<Shared>();
-    let old_child = {
+    let dto = {
         let mut st = shared.lock().unwrap();
         st.root = Some(path.clone());
         state::touch_recent(&mut st, &path);
-        st.child.take()
-    };
-    if let Some(child) = old_child {
-        server::kill(child);
-    }
-
-    let (child, port) = server::spawn(app, &path)?;
-
-    let dto = {
-        let mut st = shared.lock().unwrap();
-        st.child = Some(child);
-        st.port = Some(port);
         state::save(app, &st);
         to_dto(&st)
     };
-
+    let _ = app.emit("canvas-board://root-changed", dto.clone());
     if let Some(w) = app.get_webview_window("main") {
-        let url = format!("http://127.0.0.1:{port}").parse().unwrap();
-        let _ = w.navigate(url);
         let _ = w.show();
     }
-    let _ = app.emit("canvas-board://root-changed", dto.clone());
     Ok(dto)
 }
 
@@ -96,7 +99,7 @@ async fn pick_folder(app: AppHandle) -> Result<Option<AppStateDto>, String> {
 }
 
 #[tauri::command]
-async fn open_recent(app: AppHandle, path: String) -> Result<AppStateDto, String> {
+fn open_recent(app: AppHandle, path: String) -> Result<AppStateDto, String> {
     switch_folder(&app, PathBuf::from(path))
 }
 
@@ -106,6 +109,87 @@ fn remove_recent(app: AppHandle, path: String, shared: State<'_, Shared>) -> App
     st.recents.retain(|r| r.path != path);
     state::save(&app, &st);
     to_dto(&st)
+}
+
+/// Lists every image and video in the open folder. Runs on a worker thread,
+/// so the window stays responsive while a big folder is read.
+#[tauri::command]
+async fn scan_media(app: AppHandle) -> Result<ScanDto, String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone();
+    let Some(root) = root else {
+        return Ok(ScanDto { root: String::new(), root_path: String::new(), count: 0, items: vec![] });
+    };
+    let scan_root = root.clone();
+    let items = tauri::async_runtime::spawn_blocking(move || media::scan(&scan_root))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(ScanDto {
+        root: name_of(&root),
+        root_path: root.display().to_string(),
+        count: items.len(),
+        items,
+    })
+}
+
+/// Bumped by every new thumbnail job, so an older job stops as soon as it sees it.
+static THUMB_JOB: AtomicU64 = AtomicU64::new(0);
+const THUMB_WORKERS: usize = 4;
+const THUMB_BATCH: usize = 24;
+const THUMB_PX: u32 = 640;
+
+/// Makes thumbnails for `ids` (image item ids) in the background, using a few
+/// worker threads, and emits `canvas-board://thumbs` with batches of
+/// [id, absolute thumbnail path]. Existing thumbnails are reused from the cache.
+#[tauri::command]
+fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone().ok_or("no folder open")?;
+    let cache = state::cache_dir(&app, &root);
+    let job = THUMB_JOB.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let next = AtomicUsize::new(0);
+        let pending: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+        let current = || THUMB_JOB.load(Ordering::SeqCst) == job;
+        std::thread::scope(|scope| {
+            for _ in 0..THUMB_WORKERS {
+                scope.spawn(|| loop {
+                    if !current() {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(id) = ids.get(i) else { break };
+                    let Some(src) = media::resolve_safe(&root, id) else { continue };
+                    let Some(thumb) = media::thumb(&src, &cache, THUMB_PX) else { continue };
+                    let mut batch = pending.lock().unwrap();
+                    batch.push((id.clone(), thumb.display().to_string()));
+                    if batch.len() >= THUMB_BATCH {
+                        let out = std::mem::take(&mut *batch);
+                        drop(batch);
+                        let _ = app.emit("canvas-board://thumbs", out);
+                    }
+                });
+            }
+        });
+        let rest = std::mem::take(&mut *pending.lock().unwrap());
+        if current() && !rest.is_empty() {
+            let _ = app.emit("canvas-board://thumbs", rest);
+        }
+    });
+    Ok(())
+}
+
+/// Saved board layout (tabs, camera, ...) for the open folder, or null.
+#[tauri::command]
+fn load_board_state(app: AppHandle) -> Option<serde_json::Value> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone()?;
+    let text = std::fs::read_to_string(state::board_state_path(&app, &root)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+#[tauri::command]
+fn save_board_state(app: AppHandle, json: String) -> Result<(), String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone();
+    let Some(root) = root else { return Ok(()) };
+    std::fs::write(state::board_state_path(&app, &root), json).map_err(|e| e.to_string())
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -170,9 +254,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // a second launch (e.g. double-clicking the icon again) just
-            // refocuses the existing window instead of starting a second
-            // bundled server.
+            // a second launch just refocuses the existing window
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.unminimize();
@@ -193,79 +275,40 @@ pub fn run() {
             pick_folder,
             open_recent,
             remove_recent,
+            scan_media,
+            start_thumbs,
+            load_board_state,
+            save_board_state,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let initial = state::load(&handle);
+            // reopen the last folder; allow asset access to it right away
+            if let Some(root) = initial.root.clone() {
+                let _ = allow_assets(&handle, &root);
+            }
             app.manage::<Shared>(std::sync::Mutex::new(initial));
 
             build_tray(&handle)?;
 
-            // Window-level native drag & drop: dropping a folder anywhere on
-            // the window switches the board to it, same as picking it or
-            // clicking a recent.
+            // Dropping a folder anywhere on the window opens it.
             if let Some(window) = app.get_webview_window("main") {
                 let drop_handle = handle.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                         if let Some(folder) = paths.iter().find(|p| p.is_dir()).cloned() {
-                            let app = drop_handle.clone();
-                            std::thread::spawn(move || {
-                                if let Err(e) = switch_folder(&app, folder) {
-                                    eprintln!("[canvas-board] drop failed: {e}");
-                                }
-                            });
+                            if let Err(e) = switch_folder(&drop_handle, folder) {
+                                eprintln!("[canvas-board] drop failed: {e}");
+                            }
                         }
                     }
                 });
             }
-
-            // Boot the bundled server immediately, using the last folder the
-            // user picked (or a harmless empty placeholder, which makes the
-            // board fall back to its built-in demo content). The frontend
-            // asks `get_app_state` once it loads to know whether a real
-            // folder has ever been chosen, and shows the picker overlay if
-            // not.
-            let boot_handle = handle.clone();
-            std::thread::spawn(move || {
-                // Reopen the last folder the user had open. If none was saved (or it was
-                // deleted), fall back to the empty placeholder so the picker is shown.
-                let root = {
-                    let shared = boot_handle.state::<Shared>();
-                    let saved = shared.lock().unwrap().root.clone();
-                    saved.unwrap_or_else(|| state::placeholder_root(&boot_handle))
-                };
-
-                match server::spawn(&boot_handle, &root) {
-                    Ok((child, port)) => {
-                        {
-                            let shared = boot_handle.state::<Shared>();
-                            let mut st = shared.lock().unwrap();
-                            st.child = Some(child);
-                            st.port = Some(port);
-                        }
-                        if let Some(w) = boot_handle.get_webview_window("main") {
-                            let url = format!("http://127.0.0.1:{port}").parse().unwrap();
-                            let _ = w.navigate(url);
-                            let _ = w.show();
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("[canvas-board] failed to start bundled server: {e}");
-                        if let Some(w) = boot_handle.get_webview_window("main") {
-                            let _ = w.show();
-                        }
-                    }
-                }
-            });
-
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window just hides it (the app keeps running in the
-            // tray); the tray's "Quit" item is the only thing that actually
-            // exits, so the bundled server and its port are released
-            // cleanly either way (see the RunEvent::Exit handler below).
+            // Closing the window hides it (the app keeps running in the tray);
+            // only the tray's "Quit" exits.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 let really_quit = app
@@ -280,13 +323,5 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building canvas-board")
-        .run(|app_handle, event| {
-            if let RunEvent::Exit = event {
-                if let Some(shared) = app_handle.try_state::<Shared>() {
-                    if let Some(child) = shared.lock().unwrap().child.take() {
-                        server::kill(child);
-                    }
-                }
-            }
-        });
+        .run(|_app, _event| {});
 }

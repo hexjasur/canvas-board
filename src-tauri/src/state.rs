@@ -1,10 +1,10 @@
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_shell::process::CommandChild;
 
 const MAX_RECENTS: usize = 10;
 
@@ -22,13 +22,10 @@ struct Persisted {
     recents: Vec<RecentEntry>,
 }
 
-/// Everything the running app needs to remember. The sidecar child is kept
-/// here so a folder switch (or app exit) can kill the previous server.
+/// What the app remembers between launches, plus the folder currently open.
 pub struct AppState {
     pub root: Option<PathBuf>,
     pub recents: Vec<RecentEntry>,
-    pub port: Option<u16>,
-    pub child: Option<CommandChild>,
     /// set by the tray "Quit" item so the window-close handler lets the app
     /// actually exit instead of hiding to the tray.
     pub really_quit: bool,
@@ -36,25 +33,35 @@ pub struct AppState {
 
 pub type Shared = Mutex<AppState>;
 
-fn store_path(app: &AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .expect("app data dir is always available");
-    let _ = fs::create_dir_all(&dir);
-    dir.join("state.json")
-}
-
-/// Folder used as MEDIA_ROOT before the user ever picks a real one. Scanning
-/// an empty folder is exactly what makes the board fall back to demo mode.
-pub fn placeholder_root(app: &AppHandle) -> PathBuf {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .expect("app data dir is always available")
-        .join("no-folder-selected");
+fn app_data(app: &AppHandle) -> PathBuf {
+    let dir = app.path().app_data_dir().expect("app data dir is always available");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+fn store_path(app: &AppHandle) -> PathBuf {
+    app_data(app).join("state.json")
+}
+
+/// Stable file-name key for a folder path (used for per-folder data).
+pub fn key_for(path: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// Thumbnail cache for one folder.
+pub fn cache_dir(app: &AppHandle, root: &Path) -> PathBuf {
+    let dir = app_data(app).join("cache").join(key_for(&root.display().to_string()));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Per-folder board layout file (tabs, camera, ...), in app data.
+pub fn board_state_path(app: &AppHandle, root: &Path) -> PathBuf {
+    let dir = app_data(app).join("boards");
+    let _ = fs::create_dir_all(&dir);
+    dir.join(format!("{}.json", key_for(&root.display().to_string())))
 }
 
 pub fn load(app: &AppHandle) -> AppState {
@@ -69,8 +76,6 @@ pub fn load(app: &AppHandle) -> AppState {
             .into_iter()
             .filter(|r| Path::new(&r.path).is_dir())
             .collect(),
-        port: None,
-        child: None,
         really_quit: false,
     }
 }
@@ -96,14 +101,14 @@ pub fn touch_recent(state: &mut AppState, path: &Path) -> RecentEntry {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string()),
-        last_opened: chrono_now(),
+        last_opened: now_secs(),
     };
     state.recents.insert(0, entry.clone());
     state.recents.truncate(MAX_RECENTS);
     entry
 }
 
-fn chrono_now() -> i64 {
+fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

@@ -247,7 +247,7 @@ export default function Board() {
     };
   }, [cam, boardReady, boardKey, saveSoon]);
 
-  cam.setInsetLeft(mode === '2d' && sidebar ? 274 : 0);
+  cam.setInsetLeft(mode !== '2d' ? 0 : sidebar ? 274 : 40);
 
   const fitAll = useCallback(() => {
     const b = boundsOf(tilesRef.current);
@@ -345,6 +345,8 @@ export default function Board() {
         else setSelected(new Set());
         return;
       }
+      // the lightbox owns the keyboard while it's open (arrows, zoom, info, fullscreen…)
+      if (lbId) return;
       if (typing || e.metaKey || e.altKey) {
         if (e.altKey && /^[1-9]$/.test(e.key)) {
           const n = Number(e.key) - 1;
@@ -465,13 +467,19 @@ export default function Board() {
             onDropHover={setDropHover}
             onOpen={setLbId}
           />
-          {sidebar && <Sidebar items={items} hidden={hidden} onFly={flyToFolder} onToggleHidden={toggleHidden} />}
+          <Sidebar
+            items={items}
+            hidden={hidden}
+            collapsed={!sidebar}
+            onFly={flyToFolder}
+            onToggleHidden={toggleHidden}
+            onToggleCollapsed={() => setSidebar((s) => !s)}
+          />
           <div className="zoombar">
             <button onClick={() => cam.zoomBy(1 / 1.35)}>−</button>
             <button onClick={() => cam.zoomBy(1.35)}>+</button>
             <button onClick={fitAll}>fit</button>
             <button onClick={() => update((p) => ({ ...p, overrides: { ...p.overrides, [boardKey]: {} } }))} title="Forget manual positions on this board">reset</button>
-            <button onClick={() => setSidebar((s) => !s)}>folders</button>
           </div>
           <Minimap cam={cam} tiles={tiles} />
         </>

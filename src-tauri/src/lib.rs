@@ -198,7 +198,7 @@ fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
 fn valid_name(name: &str) -> Result<String, String> {
     let n = name.trim();
     if n.is_empty() || n == "." || n == ".." || n.len() > 240 || n.chars().any(|c| matches!(c, '/' | '\\' | '\0')) {
-        return Err("Bu nom yaroqsiz.".into());
+        return Err("Invalid name.".into());
     }
     Ok(n.to_string())
 }
@@ -232,7 +232,7 @@ fn rename_item(app: AppHandle, id: String, new_name: String) -> Result<String, S
     let (root, abs) = item_path(&app, &id)?;
     let target = abs.parent().ok_or("bad path")?.join(&name);
     if target.exists() {
-        return Err("Bu nomdagi fayl yoki papka allaqachon bor.".into());
+        return Err("A file or folder with this name already exists.".into());
     }
     std::fs::rename(&abs, &target).map_err(|e| e.to_string())?;
     let rel = target.strip_prefix(&root).map_err(|e| e.to_string())?;

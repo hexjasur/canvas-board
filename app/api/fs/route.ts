@@ -53,7 +53,7 @@ async function rename(rel: string, abs: string, newName: string) {
   if (!st) return err(404, 'not found');
   if (st.isFile() && !MEDIA.has(path.extname(abs).toLowerCase())) return err(400, 'not a media file');
   const target = path.join(path.dirname(abs), newName);
-  if (await fs.stat(target).then(() => true, () => false)) return err(409, 'Bu nomdagi fayl yoki papka allaqachon bor.');
+  if (await fs.stat(target).then(() => true, () => false)) return err(409, 'A file or folder with this name already exists.');
   await fs.rename(abs, target);
   const newRel = path.relative(config.root, target).split(path.sep).join('/');
   return Response.json({ ok: true, id: newRel });
@@ -71,7 +71,7 @@ export async function POST(req: Request) {
   if (body.op === 'trash') return trash(abs);
   if (body.op === 'rename') {
     const name = cleanName(body.newName);
-    if (!name) return err(400, 'Bu nom yaroqsiz.');
+    if (!name) return err(400, 'Invalid name.');
     return rename(String(body.id), abs, name);
   }
   return err(400, 'unknown op');

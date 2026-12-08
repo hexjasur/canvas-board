@@ -20,16 +20,16 @@ function Pad({ keys }: { keys: React.RefObject<Set<string>> }) {
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
   return (
-    <div className="dpad" aria-label="Kamera boshqaruvi">
+    <div className="dpad" aria-label="Camera controls">
       <span />
-      <button title="Oldinga (W)" {...hold('KeyW')}>↑</button>
-      <button title="Yuqoriga (Space)" {...hold('Space')}>⤒</button>
-      <button title="Chapga (A)" {...hold('KeyA')}>←</button>
-      <button title="Orqaga (S)" {...hold('KeyS')}>↓</button>
-      <button title="O‘ngga (D)" {...hold('KeyD')}>→</button>
+      <button title="Forward (W)" {...hold('KeyW')}>↑</button>
+      <button title="Up (Space)" {...hold('Space')}>⤒</button>
+      <button title="Left (A)" {...hold('KeyA')}>←</button>
+      <button title="Back (S)" {...hold('KeyS')}>↓</button>
+      <button title="Right (D)" {...hold('KeyD')}>→</button>
       <span />
-      <button title="Pastga (Ctrl)" {...hold('ControlLeft')}>⤓</button>
-      <button title="Tezlashtirish (Shift)" className="fast" {...hold('ShiftLeft')}>
+      <button title="Down (Ctrl)" {...hold('ControlLeft')}>⤓</button>
+      <button title="Faster (Shift)" className="fast" {...hold('ShiftLeft')}>
         ⇧
       </button>
       <span />

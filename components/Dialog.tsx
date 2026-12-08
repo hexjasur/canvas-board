@@ -79,7 +79,7 @@ export function PromptDialog({
 
   const submit = () => {
     const v = val.trim();
-    if (!v) return setErr('Nom bo‘sh bo‘lmasligi kerak.');
+    if (!v) return setErr('Name can’t be empty.');
     if (v === initial) return onCancel();
     onSubmit(v);
   };
@@ -104,9 +104,9 @@ export function PromptDialog({
         />
         {(err || hint) && <p className={err ? 'merr' : 'dim'}>{err ?? hint}</p>}
         <div className="mact">
-          <button onClick={onCancel}>Bekor</button>
+          <button onClick={onCancel}>Cancel</button>
           <button className="primary" onClick={submit}>
-            Saqlash
+            Save
           </button>
         </div>
       </div>

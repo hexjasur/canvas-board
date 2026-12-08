@@ -74,7 +74,7 @@ export async function checkForUpdate(onStatus: (s: UpdateStatus) => void, opts: 
   const quiet = (s: UpdateStatus) => (opts.manual ? onStatus(s) : onStatus({ state: 'idle' }));
   // Linux ships as .deb, and Tauri's updater only supports AppImage there, so no in-app update.
   if (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) {
-    quiet({ state: 'error', message: 'Linux’da avtomatik yangilanish yo‘q — yangi .deb faylni o‘rnating.' });
+    quiet({ state: 'error', message: 'Automatic updates aren’t available on Linux — install the new .deb file.' });
     return;
   }
   if (opts.manual) onStatus({ state: 'checking' });

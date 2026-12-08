@@ -552,7 +552,7 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
             data-folder={c.key || undefined}
             style={{ left: c.rect.x, top: c.rect.y, ['--hue' as string]: c.hue } as React.CSSProperties}
           >
-            <b title={c.key ? 'Ikki marta bosing — nomini o‘zgartirish' : c.label}>{c.label.split('/').pop() || '/'}</b>
+            <b title={c.key ? 'Double-click to rename' : c.label}>{c.label.split('/').pop() || '/'}</b>
             <i>{c.count}</i>
           </div>
         ))}

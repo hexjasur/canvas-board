@@ -333,7 +333,7 @@ export default function Board() {
       if (b) {
         if (mode === '3d') setMode('2d');
         cam.fitRect(b, true, 70);
-      } else say(sub ? 'Bu papkada rasm yo‘q' : 'Bu papkada to‘g‘ridan-to‘g‘ri fayl yo‘q — Sozlamalarda ichki papkalarni yoqing');
+      } else say(sub ? 'No images in this folder' : 'No files directly in this folder — turn on subfolders in Settings');
     },
     [cam, say, mode, settings.includeSubfolders],
   );
@@ -378,7 +378,7 @@ export default function Board() {
       }));
       setSelected(new Set());
       await loadMedia(true);
-      say(failed ? `${ok} ta korzinkaga o‘tdi · xato: ${failed}` : `${ok} ta korzinkaga o‘tkazildi`);
+      say(failed ? `${ok} moved to trash · failed: ${failed}` : `${ok} moved to trash`);
     },
     [update, loadMedia, say],
   );
@@ -394,9 +394,9 @@ export default function Board() {
         const newId = await renameItem(target.id, name);
         if (newId !== target.id) remapIds(target.id, newId);
         await loadMedia(true);
-        say(`Nomi o‘zgardi: ${name}`);
+        say(`Renamed to: ${name}`);
       } catch (e) {
-        say(`O‘zgartirib bo‘lmadi: ${e instanceof Error ? e.message : String(e)}`);
+        say(`Couldn’t rename: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
     [remapIds, loadMedia, say],
@@ -526,7 +526,7 @@ export default function Board() {
             </button>
           )}
           <button className="ico" title="Rescan folders" onClick={() => void loadMedia(true).then(() => say('Rescanned'))}>↻</button>
-          <button className="ico" title="Sozlamalar" onClick={() => setShowSettings(true)}>⚙</button>
+          <button className="ico" title="Settings" onClick={() => setShowSettings(true)}>⚙</button>
           <button className="ico" title="Shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         </div>
       </header>
@@ -607,10 +607,10 @@ export default function Board() {
       {toast && <div className="toast">{toast}</div>}
       {modal?.kind === 'delete' && (
         <ConfirmDialog
-          title={modal.ids.length === 1 ? 'Bu fayl o‘chirilsinmi?' : `${modal.ids.length} ta fayl o‘chirilsinmi?`}
-          body="Fayllar korzinkaga tushadi — keyin qaytarib olish mumkin."
-          yes="Ha, o‘chirish"
-          no="Yo‘q"
+          title={modal.ids.length === 1 ? 'Delete this file?' : `Delete ${modal.ids.length} files?`}
+          body="The files go to the trash — you can restore them later."
+          yes="Yes, delete"
+          no="No"
           danger
           onYes={() => void doDelete(modal.ids)}
           onNo={() => setModal(null)}
@@ -618,9 +618,9 @@ export default function Board() {
       )}
       {modal?.kind === 'rename' && (
         <PromptDialog
-          title={modal.isFolder ? 'Papka nomini o‘zgartirish' : 'Fayl nomini o‘zgartirish'}
+          title={modal.isFolder ? 'Rename folder' : 'Rename file'}
           initial={modal.name}
-          hint={modal.isFolder ? 'Papka haqiqiy kompyuteringizda ham shu nomga o‘zgaradi.' : 'Fayl haqiqiy kompyuteringizda ham shu nomga o‘zgaradi.'}
+          hint={modal.isFolder ? 'The folder will be renamed on your computer too.' : 'The file will be renamed on your computer too.'}
           onSubmit={(v) => void doRename(modal, v)}
           onCancel={() => setModal(null)}
         />

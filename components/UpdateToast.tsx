@@ -31,19 +31,19 @@ export default function UpdateToast() {
 
   return (
     <div className="update-toast" role="status">
-      {status.state === 'checking' && <span>Yangilanish tekshirilmoqda…</span>}
-      {status.state === 'uptodate' && <span>Siz eng so‘nggi versiyadasiz ✓</span>}
-      {status.state === 'available' && <span>Yangilanish {status.version} topildi — yuklanmoqda…</span>}
-      {status.state === 'downloading' && <span>Yangilanish yuklanmoqda… {status.percent}%</span>}
+      {status.state === 'checking' && <span>Checking for updates…</span>}
+      {status.state === 'uptodate' && <span>You’re on the latest version ✓</span>}
+      {status.state === 'available' && <span>Update {status.version} found — downloading…</span>}
+      {status.state === 'downloading' && <span>Downloading update… {status.percent}%</span>}
       {status.state === 'ready' && (
         <>
-          <span>Yangilanish tayyor.</span>
-          <button onClick={() => void relaunchApp()}>Qayta ishga tushirish</button>
+          <span>Update ready.</span>
+          <button onClick={() => void relaunchApp()}>Restart</button>
         </>
       )}
       {status.state === 'error' && <span className="dim">{status.message}</span>}
       {status.state !== 'downloading' && status.state !== 'available' && (
-        <button className="uclose" onClick={() => setStatus({ state: 'idle' })} title="Yopish">
+        <button className="uclose" onClick={() => setStatus({ state: 'idle' })} title="Close">
           ✕
         </button>
       )}

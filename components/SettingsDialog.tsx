@@ -14,46 +14,46 @@ export default function SettingsDialog({
   return (
     <div className="modal" onMouseDown={onClose}>
       <div className="mbox wide" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
-        <h3>Sozlamalar</h3>
+        <h3>Settings</h3>
 
-        <div className="sgroup">3D rejim · boshqaruv</div>
+        <div className="sgroup">3D mode · controls</div>
         <label className="srow">
           <span>
-            Sichqoncha teskari (yuqoriga tortsa pastga qaraydi)
-            <small>O‘yinlardagi “invert Y” kabi</small>
+            Invert mouse Y (drag up to look down)
+            <small>Like “invert Y” in games</small>
           </span>
           <input type="checkbox" checked={settings.invertY} onChange={(e) => onChange({ invertY: e.target.checked })} />
         </label>
         <label className="srow">
-          <span>Sichqoncha chapga-o‘ngga teskari</span>
+          <span>Invert mouse X (left/right)</span>
           <input type="checkbox" checked={settings.invertX} onChange={(e) => onChange({ invertX: e.target.checked })} />
         </label>
         <label className="srow">
           <span>
-            Sichqoncha tezligi <b>{settings.mouseSens.toFixed(1)}×</b>
+            Mouse sensitivity <b>{settings.mouseSens.toFixed(1)}×</b>
           </span>
           <input type="range" min={0.3} max={3} step={0.1} value={settings.mouseSens} onChange={(e) => onChange({ mouseSens: Number(e.target.value) })} />
         </label>
         <label className="srow">
           <span>
-            Klaviatura yurish tezligi <b>{settings.moveSpeed.toFixed(1)}×</b>
-            <small>Shift bosilganda yana tezlashadi</small>
+            Keyboard move speed <b>{settings.moveSpeed.toFixed(1)}×</b>
+            <small>Shift makes it faster</small>
           </span>
           <input type="range" min={0.3} max={3} step={0.1} value={settings.moveSpeed} onChange={(e) => onChange({ moveSpeed: Number(e.target.value) })} />
         </label>
 
-        <div className="sgroup">Papkalar</div>
+        <div className="sgroup">Folders</div>
         <label className="srow">
           <span>
-            Papka tanlanganda ichki papkalarni ham ko‘rsatish
-            <small>O‘chiq bo‘lsa — faqat shu papkaning o‘z fayllari</small>
+            Show subfolders when a folder is selected
+            <small>When off — only that folder’s own files</small>
           </span>
           <input type="checkbox" checked={settings.includeSubfolders} onChange={(e) => onChange({ includeSubfolders: e.target.checked })} />
         </label>
 
         <div className="mact">
           <button className="primary" onClick={onClose}>
-            Yopish
+            Close
           </button>
         </div>
       </div>

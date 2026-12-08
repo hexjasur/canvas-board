@@ -60,7 +60,7 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
           </button>
           <button
             className="fname"
-            title={`${n.path} — ikki marta bosing: nomini o‘zgartirish`}
+            title={`${n.path} — double-click to rename`}
             onClick={() => {
               // a single click waits briefly, so a double-click can rename without flying the camera
               window.clearTimeout(clickTimer.current);
@@ -74,7 +74,7 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
             {n.name}
           </button>
           <em>{n.count}</em>
-          <button className="eye" onClick={() => onToggleHidden(n.path)} title={isHidden ? 'Ko‘rsatish' : 'Yashirish'}>
+          <button className="eye" onClick={() => onToggleHidden(n.path)} title={isHidden ? 'Show' : 'Hide'}>
             {isHidden ? '○' : '●'}
           </button>
         </div>
@@ -85,9 +85,9 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
 
   if (collapsed) {
     return (
-      <button className="sidebar-rail" onClick={onToggleCollapsed} title="Papkalarni ochish ( \ )">
+      <button className="sidebar-rail" onClick={onToggleCollapsed} title="Show folders ( \ )">
         <span className="railicon">›</span>
-        <span className="railtext">Papkalar</span>
+        <span className="railtext">Folders</span>
       </button>
     );
   }
@@ -95,8 +95,8 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
   return (
     <aside className="sidebar">
       <div className="shead">
-        <span>Papkalar</span>
-        <button className="scollapse" onClick={onToggleCollapsed} title="Yig‘ish ( \ )">
+        <span>Folders</span>
+        <button className="scollapse" onClick={onToggleCollapsed} title="Collapse ( \ )">
           ‹
         </button>
       </div>

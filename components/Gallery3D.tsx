@@ -1,9 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clamp } from '@/lib/layout';
+import { useCachedThumbSrc } from '@/lib/thumbCache';
 import type { MediaItem } from '@/lib/types';
 import { thumbUrl } from '@/lib/urls';
+
+function Card3DImg({ item }: { item: MediaItem }) {
+  const src = useCachedThumbSrc(thumbUrl(item, 256));
+  // eslint-disable-next-line @next/next/no-img-element
+  return src ? <img src={src} alt="" draggable={false} /> : <div className="vph" />;
+}
 
 type Mode3D = 'sphere' | 'helix' | 'wall' | 'cloud';
 const MODES: { id: Mode3D; label: string }[] = [
@@ -86,11 +93,17 @@ function build(mode: Mode3D, list: MediaItem[]): Cfg {
 
 type Props = { items: MediaItem[]; blur: boolean; onOpen: (id: string) => void };
 
+const gyroSupported = () =>
+  typeof window !== 'undefined' && (('DeviceOrientationEvent' in window) || ('ondeviceorientation' in window));
+
 export default function Gallery3D({ items, blur, onOpen }: Props) {
   const [mode, setMode] = useState<Mode3D>('sphere');
   const [count, setCount] = useState(180);
   const [seed, setSeed] = useState(1);
   const [auto, setAuto] = useState(true);
+  const [gyro, setGyro] = useState(false);
+  const [gyroOk, setGyroOk] = useState(false);
+  useEffect(() => setGyroOk(gyroSupported()), []);
 
   const list = useMemo(() => {
     if (items.length <= count) return items;
@@ -107,6 +120,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
 
   const scene = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const fogRef = useRef<HTMLDivElement>(null);
   const cardEls = useRef<(HTMLDivElement | null)[]>([]);
   const st = useRef({ rx: 0, ry: 0, x: 0, ty: 0, e: 0, eT: 0, vry: 0, drag: false, moved: 0, px: 0, py: 0, mx: 0, my: 0 });
   const keys = useRef(new Set<string>());
@@ -116,6 +130,8 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
   cfgRef.current = cfg;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const gyroRef = useRef(gyro);
+  gyroRef.current = gyro;
 
   // reset camera when the arrangement changes
   useEffect(() => {
@@ -158,6 +174,10 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
       if (cloud) {
         ry = s.mx * 14 + s.ry;
         rx = -s.my * 10 + s.rx;
+      } else if (gyroRef.current) {
+        // tilt the phone to look around, same feel as the cloud's mouse-look
+        ry = s.ry + s.mx * 20;
+        rx = clamp(s.rx - s.my * 16, -80, 80);
       }
       if (stage.current) stage.current.style.transform = `translate3d(${-s.x}px,${s.ty}px,${P - s.e}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
       if (cloud) {
@@ -169,7 +189,18 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
           const op = d < 40 ? 0 : d < 300 ? (d - 40) / 260 : Math.max(0, 1 - (d - 300) / 5200);
           el.style.opacity = op.toFixed(3);
           el.style.visibility = op <= 0.01 ? 'hidden' : 'visible';
+          // fog: things far from the camera desaturate and darken instead of just vanishing
+          const fogAmt = clamp(Math.abs(d) / 3400, 0, 1);
+          el.style.filter = fogAmt > 0.02 ? `brightness(${(1 - fogAmt * 0.55).toFixed(2)}) saturate(${(1 - fogAmt * 0.45).toFixed(2)})` : '';
         }
+      }
+      if (fogRef.current) {
+        // atmospheric vignette that thickens the further the camera sits from the
+        // arrangement's natural resting distance — a cheap, mode-agnostic depth cue
+        const range = c.eMax - c.eMin || 1;
+        const t = clamp((s.e - c.eMin) / range, 0, 1);
+        const amt = 0.12 + 0.34 * Math.abs(t - 0.5) * 2;
+        fogRef.current.style.opacity = String(clamp(amt, 0.1, 0.55));
       }
       raf = requestAnimationFrame(tick);
     };
@@ -200,10 +231,40 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
     };
   }, [mode]);
 
-  // reset opacity when leaving cloud
+  // reset opacity/fog when leaving cloud
   useEffect(() => {
-    if (mode !== 'cloud') cardEls.current.forEach((el) => el && ((el.style.opacity = ''), (el.style.visibility = '')));
+    if (mode !== 'cloud') cardEls.current.forEach((el) => el && ((el.style.opacity = ''), (el.style.visibility = ''), (el.style.filter = '')));
   }, [mode, cfg]);
+
+  // phone/tablet gyroscope look: tilt the device to look around instead of dragging
+  useEffect(() => {
+    if (!gyro) return;
+    const onOrient = (e: DeviceOrientationEvent) => {
+      const s = st.current;
+      const beta = e.beta ?? 0; // front-back tilt, roughly -180..180
+      const gamma = e.gamma ?? 0; // left-right tilt, roughly -90..90
+      s.mx = clamp(gamma / 45, -1, 1);
+      s.my = clamp((beta - 45) / 45, -1, 1);
+    };
+    window.addEventListener('deviceorientation', onOrient);
+    return () => window.removeEventListener('deviceorientation', onOrient);
+  }, [gyro]);
+
+  const toggleGyro = useCallback(async () => {
+    if (gyro) {
+      setGyro(false);
+      return;
+    }
+    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    if (DOE?.requestPermission) {
+      try {
+        if ((await DOE.requestPermission()) !== 'granted') return;
+      } catch {
+        return;
+      }
+    }
+    setGyro(true);
+  }, [gyro]);
 
   // wheel to fly
   useEffect(() => {
@@ -274,12 +335,12 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
                   if (st.current.moved < 6) onOpen(c.item.id);
                 }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {c.item.kind === 'image' ? <img src={thumbUrl(c.item, 256)} alt="" draggable={false} /> : <div className="vph"><span>▶</span></div>}
+                {c.item.kind === 'image' ? <Card3DImg item={c.item} /> : <div className="vph"><span>▶</span></div>}
               </div>
             </div>
           ))}
         </div>
+        <div ref={fogRef} className="fog" />
       </div>
       <div className="g3bar">
         {MODES.map((m) => (
@@ -301,6 +362,11 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
         <button className={auto ? 'on' : ''} onClick={() => setAuto((a) => !a)}>
           Auto-rotate
         </button>
+        {gyroOk && (
+          <button className={gyro ? 'on' : ''} onClick={() => void toggleGyro()} title="Tilt your device to look around">
+            Gyro
+          </button>
+        )}
         <span className="hint">
           {list.length}/{items.length} · drag to look · wheel to fly{mode === 'cloud' ? ' · WASD to move' : ''} · click to open
         </span>

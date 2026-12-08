@@ -29,11 +29,14 @@ function buildTree(items: MediaItem[]): Node {
 type Props = {
   items: MediaItem[];
   hidden: string[];
+  /** collapsed = shown as a slim rail (like a minimized window), not unmounted */
+  collapsed: boolean;
   onFly: (path: string) => void;
   onToggleHidden: (path: string) => void;
+  onToggleCollapsed: () => void;
 };
 
-export default function Sidebar({ items, hidden, onFly, onToggleHidden }: Props) {
+export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidden, onToggleCollapsed }: Props) {
   const tree = useMemo(() => buildTree(items), [items]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) =>
@@ -43,13 +46,13 @@ export default function Sidebar({ items, hidden, onFly, onToggleHidden }: Props)
       return n;
     });
 
-  const row = (n: Node, depth: number): React.ReactNode => {
+  const row = (n: Node): React.ReactNode => {
     const kids = [...n.children.values()];
     const isOpen = open.has(n.path);
     const isHidden = hidden.some((h) => n.path === h || n.path.startsWith(`${h}/`));
     return (
-      <div key={n.path}>
-        <div className={`frow${isHidden ? ' off' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}>
+      <div key={n.path} className="tnode">
+        <div className={`frow${isHidden ? ' off' : ''}`}>
           <button className="chev" onClick={() => toggle(n.path)} style={{ visibility: kids.length ? 'visible' : 'hidden' }}>
             {isOpen ? '▾' : '▸'}
           </button>
@@ -61,15 +64,29 @@ export default function Sidebar({ items, hidden, onFly, onToggleHidden }: Props)
             {isHidden ? '○' : '●'}
           </button>
         </div>
-        {isOpen && kids.map((k) => row(k, depth + 1))}
+        {isOpen && kids.length > 0 && <div className="tkids">{kids.map((k) => row(k))}</div>}
       </div>
     );
   };
 
+  if (collapsed) {
+    return (
+      <button className="sidebar-rail" onClick={onToggleCollapsed} title="Show folders ( \\ )">
+        <span className="railicon">▤</span>
+        <span>Folders</span>
+      </button>
+    );
+  }
+
   return (
     <aside className="sidebar">
-      <div className="shead">folders</div>
-      {[...tree.children.values()].map((n) => row(n, 0))}
+      <div className="shead">
+        <span>Folders</span>
+        <button className="scollapse" onClick={onToggleCollapsed} title="Collapse ( \\ )">
+          −
+        </button>
+      </div>
+      <div className="stree">{[...tree.children.values()].map((n) => row(n))}</div>
     </aside>
   );
 }

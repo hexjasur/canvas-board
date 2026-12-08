@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import type { CameraApi } from '@/lib/camera';
 import type { Cluster } from '@/lib/layout';
 import { TILE_W } from '@/lib/layout';
+import { useCachedThumbSrc } from '@/lib/thumbCache';
 import type { MediaItem, Rect } from '@/lib/types';
 import { fileUrl, subscribeThumbs, thumbUrl, thumbVersion } from '@/lib/urls';
 
@@ -37,11 +38,14 @@ function ThumbImg({
   onLoad?: () => void;
 }) {
   const [useOriginal, setUseOriginal] = useState(false);
+  const rawSrc = useOriginal ? fileUrl(item) : thumbUrl(item, w);
+  const src = useCachedThumbSrc(rawSrc);
+  if (!src) return null; // briefly, while the cache/network resolves — the card's own colour shows through
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       className={className}
-      src={useOriginal ? fileUrl(item) : thumbUrl(item, w)}
+      src={src}
       alt=""
       draggable={false}
       decoding="async"

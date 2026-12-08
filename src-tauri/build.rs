@@ -9,6 +9,8 @@ fn main() {
         "start_thumbs",
         "load_board_state",
         "save_board_state",
+        "trash_item",
+        "rename_item",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run tauri build script");

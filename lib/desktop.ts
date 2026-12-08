@@ -57,22 +57,32 @@ export async function onCheckUpdatesRequested(cb: () => void): Promise<() => voi
 
 export type UpdateStatus =
   | { state: 'idle' }
+  | { state: 'checking' }
   | { state: 'available'; version: string }
   | { state: 'downloading'; percent: number }
   | { state: 'ready' }
-  | { state: 'none' }
+  | { state: 'uptodate' }
   | { state: 'error'; message: string };
 
-/** Checks for an update and, if one exists, downloads + installs it, reporting progress via `onStatus`. */
-export async function checkForUpdate(onStatus: (s: UpdateStatus) => void): Promise<void> {
+/**
+ * Checks for an update and, if one exists, downloads + installs it, reporting progress via `onStatus`.
+ * `manual` = the user asked (tray menu): then every outcome is reported, including "up to date".
+ * An automatic check at launch stays silent unless there is something to install.
+ */
+export async function checkForUpdate(onStatus: (s: UpdateStatus) => void, opts: { manual?: boolean } = {}): Promise<void> {
   if (!isDesktop()) return;
-  // Linux ships as .deb, and Tauri's updater only supports AppImage there, so no update check.
-  if (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) return;
+  const quiet = (s: UpdateStatus) => (opts.manual ? onStatus(s) : onStatus({ state: 'idle' }));
+  // Linux ships as .deb, and Tauri's updater only supports AppImage there, so no in-app update.
+  if (/Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) {
+    quiet({ state: 'error', message: 'Linux’da avtomatik yangilanish yo‘q — yangi .deb faylni o‘rnating.' });
+    return;
+  }
+  if (opts.manual) onStatus({ state: 'checking' });
   try {
     const { check } = await import('@tauri-apps/plugin-updater');
     const update = await check();
     if (!update) {
-      onStatus({ state: 'none' });
+      quiet({ state: 'uptodate' });
       return;
     }
     onStatus({ state: 'available', version: update.version });

@@ -194,6 +194,51 @@ fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses names that would escape the folder or break the filesystem.
+fn valid_name(name: &str) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() || n == "." || n == ".." || n.len() > 240 || n.chars().any(|c| matches!(c, '/' | '\\' | '\0')) {
+        return Err("Bu nom yaroqsiz.".into());
+    }
+    Ok(n.to_string())
+}
+
+/// Resolves a root-relative item id to (canonical root, canonical item path),
+/// refusing anything that is not strictly inside the open folder.
+fn item_path(app: &AppHandle, id: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone().ok_or("no folder open")?;
+    let root_canon = root.canonicalize().map_err(|e| e.to_string())?;
+    if id.is_empty() || id.contains('\\') || id.split('/').any(|p| p == ".." || p.is_empty()) {
+        return Err("bad path".into());
+    }
+    let canon = root.join(id).canonicalize().map_err(|e| e.to_string())?;
+    if canon == root_canon || !canon.starts_with(&root_canon) {
+        return Err("bad path".into());
+    }
+    Ok((root_canon, canon))
+}
+
+/// Moves a file or folder to the system recycle bin / trash (recoverable).
+#[tauri::command]
+fn trash_item(app: AppHandle, id: String) -> Result<(), String> {
+    let (_, abs) = item_path(&app, &id)?;
+    trash::delete(&abs).map_err(|e| e.to_string())
+}
+
+/// Renames a file or folder on disk. Returns the item's new root-relative id.
+#[tauri::command]
+fn rename_item(app: AppHandle, id: String, new_name: String) -> Result<String, String> {
+    let name = valid_name(&new_name)?;
+    let (root, abs) = item_path(&app, &id)?;
+    let target = abs.parent().ok_or("bad path")?.join(&name);
+    if target.exists() {
+        return Err("Bu nomdagi fayl yoki papka allaqachon bor.".into());
+    }
+    std::fs::rename(&abs, &target).map_err(|e| e.to_string())?;
+    let rel = target.strip_prefix(&root).map_err(|e| e.to_string())?;
+    Ok(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
+}
+
 /// Saved board layout (tabs, camera, ...) for the open folder, or null.
 #[tauri::command]
 fn load_board_state(app: AppHandle) -> Option<serde_json::Value> {
@@ -229,6 +274,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "check-updates" => {
+                // the update status lives in the webview: bring the window up so it is seen
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
                 let _ = app.emit("canvas-board://check-updates", ());
             }
             "quit" => {
@@ -296,6 +347,8 @@ pub fn run() {
             start_thumbs,
             load_board_state,
             save_board_state,
+            trash_item,
+            rename_item,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

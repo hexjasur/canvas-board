@@ -3,8 +3,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clamp } from '@/lib/layout';
 import { useCachedThumbSrc } from '@/lib/thumbCache';
+import { useSettings } from '@/lib/settings';
 import type { MediaItem } from '@/lib/types';
 import { thumbUrl } from '@/lib/urls';
+
+/** On-screen flight pad for touch / mouse users: press and hold to move. */
+function Pad({ keys }: { keys: React.RefObject<Set<string>> }) {
+  const hold = (code: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      e.preventDefault();
+      keys.current?.add(code);
+    },
+    onPointerUp: () => keys.current?.delete(code),
+    onPointerLeave: () => keys.current?.delete(code),
+    onPointerCancel: () => keys.current?.delete(code),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  });
+  return (
+    <div className="dpad" aria-label="Kamera boshqaruvi">
+      <span />
+      <button title="Oldinga (W)" {...hold('KeyW')}>↑</button>
+      <button title="Yuqoriga (Space)" {...hold('Space')}>⤒</button>
+      <button title="Chapga (A)" {...hold('KeyA')}>←</button>
+      <button title="Orqaga (S)" {...hold('KeyS')}>↓</button>
+      <button title="O‘ngga (D)" {...hold('KeyD')}>→</button>
+      <span />
+      <button title="Pastga (Ctrl)" {...hold('ControlLeft')}>⤓</button>
+      <button title="Tezlashtirish (Shift)" className="fast" {...hold('ShiftLeft')}>
+        ⇧
+      </button>
+      <span />
+    </div>
+  );
+}
 
 function Card3DImg({ item }: { item: MediaItem }) {
   const src = useCachedThumbSrc(thumbUrl(item, 256));
@@ -132,6 +163,9 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
   modeRef.current = mode;
   const gyroRef = useRef(gyro);
   gyroRef.current = gyro;
+  const settings = useSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   // reset camera when the arrangement changes
   useEffect(() => {
@@ -155,12 +189,20 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
       const step = previousTime ? Math.min(time - previousTime, 50) * 0.54 : 0;
       previousTime = time;
       s.e += (s.eT - s.e) * 0.12;
-      if (cloud) {
+      {
         const pressed = keys.current;
-        if (pressed.has('KeyA')) s.x = clamp(s.x - step, -1800, 1800);
-        if (pressed.has('KeyD')) s.x = clamp(s.x + step, -1800, 1800);
-        if (pressed.has('KeyW')) s.eT = clamp(s.eT - step, c.eMin, c.eMax);
-        if (pressed.has('KeyS')) s.eT = clamp(s.eT + step, c.eMin, c.eMax);
+        const prefs = settingsRef.current;
+        const fast = pressed.has('ShiftLeft') || pressed.has('ShiftRight') ? 2.6 : 1;
+        const sp = step * prefs.moveSpeed * fast;
+        if (sp) {
+          if (pressed.has('KeyA')) s.x = clamp(s.x - sp, -2400, 2400);
+          if (pressed.has('KeyD')) s.x = clamp(s.x + sp, -2400, 2400);
+          if (pressed.has('KeyW')) s.eT = clamp(s.eT - sp, c.eMin, c.eMax);
+          if (pressed.has('KeyS')) s.eT = clamp(s.eT + sp, c.eMin, c.eMax);
+          // Space rises, Ctrl sinks: the stage moves the other way, so the view climbs/drops
+          if (pressed.has('Space')) s.ty = clamp(s.ty + sp, -2400, 2400);
+          if (pressed.has('ControlLeft') || pressed.has('ControlRight')) s.ty = clamp(s.ty - sp, -2400, 2400);
+        }
       }
       if (!s.drag) {
         if (!cloud) {
@@ -210,11 +252,13 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
 
   useEffect(() => {
     keys.current.clear();
-    if (mode !== 'cloud') return;
+    const CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight']);
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || target.tagName === 'SELECT');
-      if (typing || e.altKey || e.ctrlKey || e.metaKey || !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) return;
+      if (typing || e.altKey || e.metaKey || !CODES.has(e.code)) return;
+      // the modifier keys themselves are fine; other letters with Ctrl are shortcuts
+      if (e.ctrlKey && !e.code.startsWith('Control')) return;
       e.preventDefault();
       keys.current.add(e.code);
     };
@@ -229,7 +273,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', clearKeys);
     };
-  }, [mode]);
+  }, []);
 
   // reset opacity/fog when leaving cloud
   useEffect(() => {
@@ -302,10 +346,13 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
     s.moved += Math.abs(dx) + Math.abs(dy);
     const m = modeRef.current;
     const c = cfgRef.current;
-    s.ry += dx * 0.25;
-    s.vry = dx * 0.12;
-    if (m === 'sphere' || m === 'cloud') s.rx = clamp(s.rx - dy * 0.25, -80, 80);
-    else s.ty = clamp(s.ty + dy, -c.tyLim, c.tyLim);
+    const prefs = settingsRef.current;
+    const kx = prefs.mouseSens * (prefs.invertX ? -1 : 1);
+    const ky = prefs.mouseSens * (prefs.invertY ? -1 : 1);
+    s.ry += dx * 0.25 * kx;
+    s.vry = dx * 0.12 * kx;
+    if (m === 'sphere' || m === 'cloud') s.rx = clamp(s.rx - dy * 0.25 * ky, -80, 80);
+    else s.ty = clamp(s.ty + dy * ky, -c.tyLim, c.tyLim);
   };
   const onUp = (e: React.PointerEvent) => {
     st.current.drag = false;
@@ -342,6 +389,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
         </div>
         <div ref={fogRef} className="fog" />
       </div>
+      <Pad keys={keys} />
       <div className="g3bar">
         {MODES.map((m) => (
           <button key={m.id} className={mode === m.id ? 'on' : ''} onClick={() => setMode(m.id)}>
@@ -368,7 +416,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
           </button>
         )}
         <span className="hint">
-          {list.length}/{items.length} · drag to look · wheel to fly{mode === 'cloud' ? ' · WASD to move' : ''} · click to open
+          {list.length}/{items.length} · drag to look · wheel to fly · WASD move · Space ↑ · Ctrl ↓ · Shift fast · click to open
         </span>
       </div>
     </div>

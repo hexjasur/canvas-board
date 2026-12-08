@@ -11,6 +11,10 @@ import {
   startThumbsDesktop,
 } from '@/lib/desktop';
 import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
+import { renameItem, trashItem } from '@/lib/fsops';
+import { useSettings, setSettings } from '@/lib/settings';
+import { ConfirmDialog, PromptDialog } from './Dialog';
+import SettingsDialog from './SettingsDialog';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
@@ -23,6 +27,8 @@ import UpdateToast from './UpdateToast';
 import Viewport, { type TileData } from './Viewport';
 
 const LS_KEY = 'canvas-board:state:v1';
+const SIDEBAR_W = 240;
+const RAIL_W = 28;
 type Kind = 'all' | 'image' | 'video';
 
 export default function Board() {
@@ -46,6 +52,14 @@ export default function Board() {
   const [help, setHelp] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const settings = useSettings();
+  const [showSettings, setShowSettings] = useState(false);
+  /** the one open dialog, if any: delete confirmation or a rename prompt */
+  const [modal, setModal] = useState<
+    | { kind: 'delete'; ids: string[] }
+    | { kind: 'rename'; id: string; isFolder: boolean; name: string }
+    | null
+  >(null);
 
   const say = useCallback((msg: string) => {
     setToast(msg);
@@ -247,7 +261,7 @@ export default function Board() {
     };
   }, [cam, boardReady, boardKey, saveSoon]);
 
-  cam.setInsetLeft(mode !== '2d' ? 0 : sidebar ? 274 : 40);
+  cam.setInsetLeft(mode !== '2d' ? 0 : sidebar ? SIDEBAR_W : RAIL_W);
 
   const fitAll = useCallback(() => {
     const b = boundsOf(tilesRef.current);
@@ -313,15 +327,90 @@ export default function Board() {
 
   const flyToFolder = useCallback(
     (path: string) => {
-      const ts = tilesRef.current.filter((t) => t.item.folder === path || t.item.folder.startsWith(`${path}/`));
+      const sub = settings.includeSubfolders;
+      const ts = tilesRef.current.filter((t) => t.item.folder === path || (sub && t.item.folder.startsWith(`${path}/`)));
       const b = boundsOf(ts);
       if (b) {
         if (mode === '3d') setMode('2d');
         cam.fitRect(b, true, 70);
-      } else say('Nothing from that folder on this board');
+      } else say(sub ? 'Bu papkada rasm yo‘q' : 'Bu papkada to‘g‘ridan-to‘g‘ri fayl yo‘q — Sozlamalarda ichki papkalarni yoqing');
     },
-    [cam, say, mode],
+    [cam, say, mode, settings.includeSubfolders],
   );
+
+  /* ---------------------------------------------- delete / rename on disk */
+  /** Re-points everything the board remembers (tabs, manual positions, hidden folders) from `from` to `to`. */
+  const remapIds = useCallback(
+    (from: string, to: string) => {
+      const mapId = (id: string) => (id === from ? to : id.startsWith(`${from}/`) ? to + id.slice(from.length) : id);
+      update((p) => ({
+        ...p,
+        tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.map(mapId) })),
+        overrides: Object.fromEntries(
+          Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([id, pos]) => [mapId(id), pos]))]),
+        ),
+        hidden: p.hidden.map(mapId),
+      }));
+    },
+    [update],
+  );
+
+  const doDelete = useCallback(
+    async (ids: string[]) => {
+      setModal(null);
+      let ok = 0;
+      let failed: string | null = null;
+      for (const id of ids) {
+        try {
+          await trashItem(id);
+          ok++;
+        } catch (e) {
+          failed = e instanceof Error ? e.message : String(e);
+        }
+      }
+      const gone = new Set(ids);
+      update((p) => ({
+        ...p,
+        tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.filter((i) => !gone.has(i)) })),
+        overrides: Object.fromEntries(
+          Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([id]) => !gone.has(id)))]),
+        ),
+      }));
+      setSelected(new Set());
+      await loadMedia(true);
+      say(failed ? `${ok} ta korzinkaga o‘tdi · xato: ${failed}` : `${ok} ta korzinkaga o‘tkazildi`);
+    },
+    [update, loadMedia, say],
+  );
+
+  const doRename = useCallback(
+    async (target: { id: string; isFolder: boolean; name: string }, value: string) => {
+      setModal(null);
+      // a file keeps its extension when the new name leaves it out
+      let name = value;
+      const dot = target.name.lastIndexOf('.');
+      if (!target.isFolder && dot > 0 && !value.includes('.')) name = value + target.name.slice(dot);
+      try {
+        const newId = await renameItem(target.id, name);
+        if (newId !== target.id) remapIds(target.id, newId);
+        await loadMedia(true);
+        say(`Nomi o‘zgardi: ${name}`);
+      } catch (e) {
+        say(`O‘zgartirib bo‘lmadi: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [remapIds, loadMedia, say],
+  );
+
+  const askDelete = useCallback((ids: string[]) => {
+    if (ids.length) setModal({ kind: 'delete', ids });
+  }, []);
+  const askRenameFolder = useCallback((path: string) => {
+    setModal({ kind: 'rename', id: path, isFolder: true, name: path.split('/').pop() || path });
+  }, []);
+  const askRenameFile = useCallback((id: string) => {
+    setModal({ kind: 'rename', id, isFolder: false, name: id.split('/').pop() || id });
+  }, []);
 
   const toggleHidden = useCallback(
     (path: string) =>
@@ -336,6 +425,7 @@ export default function Board() {
   /* ------------------------------------------------------------ keyboard */
   useEffect(() => {
     const kd = (e: KeyboardEvent) => {
+      if (modal || showSettings) return; // the open dialog handles its own keys
       const a = document.activeElement as HTMLElement | null;
       const typing = !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
       if (e.key === 'Escape') {
@@ -372,12 +462,12 @@ export default function Board() {
         case '\\': setSidebar((s) => !s); break;
         case '?': setHelp((h) => !h); break;
         case 'Enter': if (selected.size === 1) setLbId([...selected][0]); break;
-        case 'Delete': case 'Backspace': removeFromTab(); break;
+        case 'Delete': case 'Backspace': askDelete([...selected]); break;
       }
     };
     window.addEventListener('keydown', kd);
     return () => window.removeEventListener('keydown', kd);
-  }, [lbId, help, selected, cam, fitAll, removeFromTab, switchBoard, update]);
+  }, [lbId, help, selected, cam, fitAll, askDelete, switchBoard, update, modal, showSettings]);
 
   /* --------------------------------------------------------------- render */
   const clusters = !tab && persist.layout === 'folders' ? base.clusters : [];
@@ -393,7 +483,7 @@ export default function Board() {
   }
 
   return (
-    <div className={`app${persist.blur ? ' blur' : ''}`}>
+    <div className={`app${persist.blur ? ' blur' : ''}${sidebar && mode === '2d' ? ' side-open' : ''}`}>
       <header className="bar">
         <div className="logo">▣ {rootName || 'board'}<span>/canvas</span></div>
         {demo && <span className="demopill" title="No media found under MEDIA_ROOT — showing generated templates. Add images and press ↻.">demo</span>}
@@ -436,6 +526,7 @@ export default function Board() {
             </button>
           )}
           <button className="ico" title="Rescan folders" onClick={() => void loadMedia(true).then(() => say('Rescanned'))}>↻</button>
+          <button className="ico" title="Sozlamalar" onClick={() => setShowSettings(true)}>⚙</button>
           <button className="ico" title="Shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         </div>
       </header>
@@ -466,6 +557,7 @@ export default function Board() {
             onDrop={onDrop}
             onDropHover={setDropHover}
             onOpen={setLbId}
+            onRenameFolder={askRenameFolder}
           />
           <Sidebar
             items={items}
@@ -474,6 +566,7 @@ export default function Board() {
             onFly={flyToFolder}
             onToggleHidden={toggleHidden}
             onToggleCollapsed={() => setSidebar((s) => !s)}
+            onRename={askRenameFolder}
           />
           <div className="zoombar">
             <button onClick={() => cam.zoomBy(1 / 1.35)}>−</button>
@@ -491,6 +584,8 @@ export default function Board() {
         <div className="selbar">
           <b>{selArr.length} selected</b>
           {selArr.length === 1 && <button onClick={() => setLbId(selArr[0])}>Open</button>}
+          {selArr.length === 1 && <button onClick={() => askRenameFile(selArr[0])}>Rename</button>}
+          <button className="danger" onClick={() => askDelete(selArr)}>Delete</button>
           {tab && <button onClick={removeFromTab}>Remove from tab</button>}
           <button onClick={() => setSelected(new Set())}>Clear</button>
           <span className="dim">drag onto a tab ↑</span>
@@ -510,6 +605,27 @@ export default function Board() {
       )}
       <UpdateToast />
       {toast && <div className="toast">{toast}</div>}
+      {modal?.kind === 'delete' && (
+        <ConfirmDialog
+          title={modal.ids.length === 1 ? 'Bu fayl o‘chirilsinmi?' : `${modal.ids.length} ta fayl o‘chirilsinmi?`}
+          body="Fayllar korzinkaga tushadi — keyin qaytarib olish mumkin."
+          yes="Ha, o‘chirish"
+          no="Yo‘q"
+          danger
+          onYes={() => void doDelete(modal.ids)}
+          onNo={() => setModal(null)}
+        />
+      )}
+      {modal?.kind === 'rename' && (
+        <PromptDialog
+          title={modal.isFolder ? 'Papka nomini o‘zgartirish' : 'Fayl nomini o‘zgartirish'}
+          initial={modal.name}
+          hint={modal.isFolder ? 'Papka haqiqiy kompyuteringizda ham shu nomga o‘zgaradi.' : 'Fayl haqiqiy kompyuteringizda ham shu nomga o‘zgaradi.'}
+          onSubmit={(v) => void doRename(modal, v)}
+          onCancel={() => setModal(null)}
+        />
+      )}
+      {showSettings && <SettingsDialog settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
       {help && (
         <div className="help" onClick={() => setHelp(false)}>
           <div onClick={(e) => e.stopPropagation()}>

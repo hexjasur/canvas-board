@@ -21,6 +21,7 @@ type Props = {
   onDrop: (ids: string[], dropId: string) => void;
   onDropHover: (dropId: string | null) => void;
   onOpen: (id: string) => void;
+  onRenameFolder: (path: string) => void;
 };
 
 /* ------------------------------------------------------------------ tiles */
@@ -149,14 +150,14 @@ type DragG = {
       raf: number;
 };
 
-export default function Viewport({ cam, tiles, clusters, selected, onSelect, onCommitMove, onDrop, onDropHover, onOpen }: Props) {
+export default function Viewport({ cam, tiles, clusters, selected, onSelect, onCommitMove, onDrop, onDropHover, onOpen, onRenameFolder }: Props) {
   const [vis, setVis] = useState<{ ids: string[]; lod: number }>({ ids: [], lod: 1 });
   const tilesRef = useRef(tiles);
   tilesRef.current = tiles;
   const selRef = useRef(selected);
   selRef.current = selected;
-  const propsRef = useRef({ onSelect, onCommitMove, onDrop, onDropHover, onOpen });
-  propsRef.current = { onSelect, onCommitMove, onDrop, onDropHover, onOpen };
+  const propsRef = useRef({ onSelect, onCommitMove, onDrop, onDropHover, onOpen, onRenameFolder });
+  propsRef.current = { onSelect, onCommitMove, onDrop, onDropHover, onOpen, onRenameFolder };
 
   const byId = useMemo(() => new Map(tiles.map((t) => [t.item.id, t])), [tiles]);
   const byIdRef = useRef(byId);
@@ -172,6 +173,8 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
   const boxRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const gs = useRef<Gesture | null>(null);
+  /** last press on a folder label, to recognise a double-click (see onPointerDown) */
+  const lastLabelClick = useRef<{ key: string; t: number } | null>(null);
   const space = useRef(false);
 
   /* ---- visibility culling + level of detail ---- */
@@ -374,6 +377,22 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
   /* ---- pointer handlers ---- */
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (gs.current || (e.button !== 0 && e.button !== 1 && e.button !== 2)) return;
+    // second click on a folder label -> rename. Checked here, not in onDoubleClick:
+    // pointer capture (for panning) would retarget the dblclick event to the viewport.
+    const folderEl = (e.target as HTMLElement).closest<HTMLElement>('[data-folder]');
+    if (folderEl && e.button === 0) {
+      const key = folderEl.dataset.folder ?? '';
+      const now = performance.now();
+      const last = lastLabelClick.current;
+      if (last && last.key === key && now - last.t < 420) {
+        lastLabelClick.current = null;
+        if (key) propsRef.current.onRenameFolder(key);
+        return;
+      }
+      lastLabelClick.current = { key, t: now };
+      // a label press should not pan or clear selection on its own, so stop here
+      return;
+    }
     const vp = vpEl.current!;
     cam.cancelMotion();
     if (e.button === 1 || e.button === 2) e.preventDefault();
@@ -502,6 +521,11 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
+    const folder = (e.target as HTMLElement).closest<HTMLElement>('[data-folder]');
+    if (folder) {
+      if (folder.dataset.folder) propsRef.current.onRenameFolder(folder.dataset.folder);
+      return;
+    }
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tile]');
     if (el) propsRef.current.onOpen(el.dataset.tile!);
   };
@@ -522,8 +546,13 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
     >
       <div ref={cam.setWorld} className="world">
         {clusters.map((c) => (
-          <div key={c.key} className="clabel" style={{ left: c.rect.x, top: c.rect.y, ['--hue' as string]: c.hue } as React.CSSProperties}>
-            <b title={c.label}>{c.label.split('/').pop() || '/'}</b>
+          <div
+            key={c.key}
+            className="clabel"
+            data-folder={c.key || undefined}
+            style={{ left: c.rect.x, top: c.rect.y, ['--hue' as string]: c.hue } as React.CSSProperties}
+          >
+            <b title={c.key ? 'Ikki marta bosing — nomini o‘zgartirish' : c.label}>{c.label.split('/').pop() || '/'}</b>
             <i>{c.count}</i>
           </div>
         ))}

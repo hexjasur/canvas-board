@@ -22,6 +22,8 @@
     "allow-scan-media",
     "allow-load-board-state",
     "allow-save-board-state",
-    "allow-start-thumbs"
+    "allow-start-thumbs",
+    "allow-trash-item",
+    "allow-rename-item"
   ]
 }

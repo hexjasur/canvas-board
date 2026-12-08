@@ -40,6 +40,8 @@ export default function Board() {
   const [desk, setDesk] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  // true for the whole scan, including re-scans after a folder is picked (status stays 'ready' then)
+  const [scanning, setScanning] = useState(true);
   const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -77,6 +79,7 @@ export default function Board() {
 
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
+    setScanning(true);
     try {
       if (isDesktop()) {
         const d = await scanMediaDesktop();
@@ -98,6 +101,8 @@ export default function Board() {
       setStatus('ready');
     } catch {
       setStatus('error');
+    } finally {
+      setScanning(false);
     }
   }, []);
 
@@ -531,14 +536,14 @@ export default function Board() {
         </div>
       </header>
 
-      {status === 'loading' && <div className="center">scanning…</div>}
-      {status === 'ready' && !items.length && !desk && (
+      {(status === 'loading' || (scanning && !items.length)) && <div className="center">Scanning folder…</div>}
+      {status === 'ready' && !scanning && !items.length && !desk && (
         <div className="center">
           <p>No images found under the media root.</p>
           <p className="dim">Set MEDIA_ROOT or edit board.config.ts</p>
         </div>
       )}
-      {status === 'ready' && !items.length && desk && !folderOpen && (
+      {status === 'ready' && !scanning && !items.length && desk && !folderOpen && (
         <div className="center">
           <p>This folder is empty.</p>
           <button onClick={() => setFolderOpen(true)}>Open another folder</button>

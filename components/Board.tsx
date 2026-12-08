@@ -68,6 +68,12 @@ export default function Board() {
     window.clearTimeout((say as unknown as { t?: number }).t);
     (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 2200);
   }, []);
+  /** Same, but doesn't auto-hide — for "still working" messages ahead of a slow rescan;
+   *  the next `say()` (the result) replaces it and resumes the normal auto-hide. */
+  const sayBusy = useCallback((msg: string) => {
+    window.clearTimeout((say as unknown as { t?: number }).t);
+    setToast(msg);
+  }, [say]);
 
   // native thumbnails arrive in batches from the background job
   useEffect(() => {
@@ -363,6 +369,7 @@ export default function Board() {
   const doDelete = useCallback(
     async (ids: string[]) => {
       setModal(null);
+      sayBusy(ids.length === 1 ? 'Moving to trash…' : `Moving ${ids.length} files to trash…`);
       let ok = 0;
       let failed: string | null = null;
       for (const id of ids) {
@@ -382,10 +389,11 @@ export default function Board() {
         ),
       }));
       setSelected(new Set());
+      sayBusy('Refreshing…');
       await loadMedia(true);
       say(failed ? `${ok} moved to trash · failed: ${failed}` : `${ok} moved to trash`);
     },
-    [update, loadMedia, say],
+    [update, loadMedia, say, sayBusy],
   );
 
   const doRename = useCallback(
@@ -395,16 +403,18 @@ export default function Board() {
       let name = value;
       const dot = target.name.lastIndexOf('.');
       if (!target.isFolder && dot > 0 && !value.includes('.')) name = value + target.name.slice(dot);
+      sayBusy(target.isFolder ? 'Renaming folder…' : 'Renaming file…');
       try {
         const newId = await renameItem(target.id, name);
         if (newId !== target.id) remapIds(target.id, newId);
+        sayBusy('Refreshing…');
         await loadMedia(true);
         say(`Renamed to: ${name}`);
       } catch (e) {
         say(`Couldn’t rename: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [remapIds, loadMedia, say],
+    [remapIds, loadMedia, say, sayBusy],
   );
 
   const askDelete = useCallback((ids: string[]) => {

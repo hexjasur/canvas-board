@@ -135,9 +135,14 @@ async fn scan_media(app: AppHandle) -> Result<ScanDto, String> {
         });
     };
     let scan_root = root.clone();
-    let out = tauri::async_runtime::spawn_blocking(move || media::scan(&scan_root, media::DESKTOP_IGNORE))
-        .await
-        .map_err(|e| e.to_string())?;
+    let progress_app = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        media::scan_with_progress(&scan_root, media::DESKTOP_IGNORE, |n| {
+            let _ = progress_app.emit("canvas-board://scan-progress", n);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(ScanDto {
         root: name_of(&root),
         root_path: root.display().to_string(),

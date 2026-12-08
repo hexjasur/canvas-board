@@ -5,6 +5,7 @@ import { createCamera } from '@/lib/camera';
 import {
   isDesktop,
   loadBoardStateDesktop,
+  onScanProgress,
   onThumbsDesktop,
   saveBoardStateDesktop,
   scanMediaDesktop,
@@ -42,6 +43,8 @@ export default function Board() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   // true for the whole scan, including re-scans after a folder is picked (status stays 'ready' then)
   const [scanning, setScanning] = useState(true);
+  // running "files found" count from the desktop scan; 0 before the first batch (or on web, always)
+  const [scanCount, setScanCount] = useState(0);
   const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -74,6 +77,12 @@ export default function Board() {
     window.clearTimeout((say as unknown as { t?: number }).t);
     setToast(msg);
   }, [say]);
+  // keeps a "Refreshing…"/"Scanning…" busy toast's count current as scan-progress events arrive
+  useEffect(() => {
+    if (!scanCount) return;
+    setToast((t) => (t && /^(Refreshing|Scanning)/.test(t) ? `Refreshing… ${scanCount.toLocaleString()} files found` : t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanCount]);
 
   // native thumbnails arrive in batches from the background job
   useEffect(() => {
@@ -83,9 +92,18 @@ export default function Board() {
     return () => off?.();
   }, []);
 
+  // running file count from the Rust side while a (re)scan is in flight
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | undefined;
+    void onScanProgress(setScanCount).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
     setScanning(true);
+    setScanCount(0);
     try {
       if (isDesktop()) {
         const d = await scanMediaDesktop();
@@ -546,7 +564,9 @@ export default function Board() {
         </div>
       </header>
 
-      {(status === 'loading' || (scanning && !items.length)) && <div className="center">Scanning folder…</div>}
+      {(status === 'loading' || (scanning && !items.length)) && (
+        <div className="center">Scanning folder…{scanCount > 0 ? ` ${scanCount.toLocaleString()} files found` : ''}</div>
+      )}
       {status === 'ready' && !scanning && !items.length && !desk && (
         <div className="center">
           <p>No images found under the media root.</p>

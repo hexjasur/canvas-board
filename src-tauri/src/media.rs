@@ -43,7 +43,22 @@ pub struct ScanOutput {
     pub truncated: bool,
 }
 
+/// Same as `scan`, but calls `on_progress(count)` every `PROGRESS_STEP` files
+/// so the caller can show a running "N files found" count on a large folder.
+pub fn scan_with_progress(root: &Path, ignore: &[&str], mut on_progress: impl FnMut(usize)) -> ScanOutput {
+    const PROGRESS_STEP: usize = 200;
+    scan_inner(root, ignore, &mut |n| {
+        if n % PROGRESS_STEP == 0 {
+            on_progress(n);
+        }
+    })
+}
+
 pub fn scan(root: &Path, ignore: &[&str]) -> ScanOutput {
+    scan_inner(root, ignore, &mut |_| {})
+}
+
+fn scan_inner(root: &Path, ignore: &[&str], on_progress: &mut dyn FnMut(usize)) -> ScanOutput {
     let mut items = Vec::new();
     let mut unreadable = 0usize;
     let mut truncated = false;
@@ -116,6 +131,7 @@ pub fn scan(root: &Path, ignore: &[&str]) -> ScanOutput {
                 .unwrap_or(0),
             size: meta.len(),
         });
+        on_progress(items.len());
     }
     items.sort_by(|a, b| natural_key(&a.id).cmp(&natural_key(&b.id)));
     ScanOutput { items, unreadable, truncated }

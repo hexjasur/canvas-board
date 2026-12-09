@@ -62,6 +62,7 @@ export default function Board() {
   /** the one open dialog, if any: delete confirmation or a rename prompt */
   const [modal, setModal] = useState<
     | { kind: 'delete'; ids: string[] }
+    | { kind: 'delete-folder'; path: string }
     | { kind: 'rename'; id: string; isFolder: boolean; name: string }
     | null
   >(null);
@@ -414,6 +415,33 @@ export default function Board() {
     [update, loadMedia, say, sayBusy],
   );
 
+  const doDeleteFolder = useCallback(
+    async (path: string) => {
+      setModal(null);
+      const name = path.split('/').pop() || path;
+      sayBusy(`Moving "${name}" to trash…`);
+      try {
+        await trashItem(path);
+        const under = (id: string) => id === path || id.startsWith(`${path}/`);
+        update((p) => ({
+          ...p,
+          tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.filter((id) => !under(id)) })),
+          overrides: Object.fromEntries(
+            Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([id]) => !under(id)))]),
+          ),
+          hidden: p.hidden.filter((h) => !under(h)),
+        }));
+        setSelected((s) => new Set([...s].filter((id) => !under(id))));
+        sayBusy('Refreshing…');
+        await loadMedia(true);
+        say(`Folder moved to trash: ${name}`);
+      } catch (e) {
+        say(`Couldn’t delete folder: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [update, loadMedia, say, sayBusy],
+  );
+
   const doRename = useCallback(
     async (target: { id: string; isFolder: boolean; name: string }, value: string) => {
       setModal(null);
@@ -437,6 +465,9 @@ export default function Board() {
 
   const askDelete = useCallback((ids: string[]) => {
     if (ids.length) setModal({ kind: 'delete', ids });
+  }, []);
+  const askDeleteFolder = useCallback((path: string) => {
+    if (path) setModal({ kind: 'delete-folder', path });
   }, []);
   const askRenameFolder = useCallback((path: string) => {
     setModal({ kind: 'rename', id: path, isFolder: true, name: path.split('/').pop() || path });
@@ -602,6 +633,7 @@ export default function Board() {
             onToggleHidden={toggleHidden}
             onToggleCollapsed={() => setSidebar((s) => !s)}
             onRename={askRenameFolder}
+            onDelete={askDeleteFolder}
           />
           <div className="zoombar">
             <button onClick={() => cam.zoomBy(1 / 1.35)}>−</button>
@@ -648,6 +680,17 @@ export default function Board() {
           no="No"
           danger
           onYes={() => void doDelete(modal.ids)}
+          onNo={() => setModal(null)}
+        />
+      )}
+      {modal?.kind === 'delete-folder' && (
+        <ConfirmDialog
+          title={`Delete folder "${modal.path.split('/').pop() || modal.path}"?`}
+          body="The folder and everything inside it goes to the trash — you can restore it later."
+          yes="Yes, delete"
+          no="No"
+          danger
+          onYes={() => void doDeleteFolder(modal.path)}
           onNo={() => setModal(null)}
         />
       )}

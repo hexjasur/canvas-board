@@ -27,13 +27,16 @@ function cleanName(name: unknown): string | null {
 const err = (status: number, msg: string) => new Response(msg, { status });
 
 /**
- * Moves a file to the board's trash folder (<stateDir>/trash), so it can be
- * recovered by hand. Only media files can be trashed from the board.
+ * Moves a file or folder to the board's trash folder (<stateDir>/trash), so
+ * it can be recovered by hand. A file must be a media file; any folder
+ * (strictly inside the root — absFor already refused the root itself) goes
+ * whole, with everything it contains.
  */
 async function trash(abs: string) {
   const st = await fs.stat(abs).catch(() => null);
-  if (!st?.isFile()) return err(404, 'not found');
-  if (!MEDIA.has(path.extname(abs).toLowerCase())) return err(400, 'not a media file');
+  if (!st) return err(404, 'not found');
+  if (st.isFile() && !MEDIA.has(path.extname(abs).toLowerCase())) return err(400, 'not a media file');
+  if (!st.isFile() && !st.isDirectory()) return err(400, 'not a file or folder');
   const dir = path.join(stateDir, 'trash');
   await fs.mkdir(dir, { recursive: true });
   const dest = path.join(dir, `${Date.now()}-${path.basename(abs)}`);
@@ -41,8 +44,13 @@ async function trash(abs: string) {
     await fs.rename(abs, dest);
   } catch {
     // different device (e.g. Docker volume) -> copy then remove
-    await fs.copyFile(abs, dest);
-    await fs.unlink(abs);
+    if (st.isDirectory()) {
+      await fs.cp(abs, dest, { recursive: true });
+      await fs.rm(abs, { recursive: true, force: true });
+    } else {
+      await fs.copyFile(abs, dest);
+      await fs.unlink(abs);
+    }
   }
   return Response.json({ ok: true });
 }

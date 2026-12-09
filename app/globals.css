@@ -122,6 +122,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .fname { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .frow em { font: 11px var(--mono); color: var(--dim); font-style: normal; }
 .eye { font-size: 9px; color: var(--dim); width: 18px; flex: none; }
+.ftrash { font-size: 10px; color: var(--dim); width: 18px; flex: none; opacity: 0; }
+.frow:hover .ftrash { opacity: .7; }
+.ftrash:hover { color: #ff8a80; opacity: 1; }
 /* nested levels get a vertical guide line, like a classic file-tree explorer */
 .tkids { margin-left: 10px; padding-left: 9px; border-left: 1px solid var(--line); }
 

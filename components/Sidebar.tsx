@@ -35,9 +35,10 @@ type Props = {
   onToggleHidden: (path: string) => void;
   onToggleCollapsed: () => void;
   onRename: (path: string) => void;
+  onDelete: (path: string) => void;
 };
 
-export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidden, onToggleCollapsed, onRename }: Props) {
+export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidden, onToggleCollapsed, onRename, onDelete }: Props) {
   const tree = useMemo(() => buildTree(items), [items]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) =>
@@ -76,6 +77,16 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
           <em>{n.count}</em>
           <button className="eye" onClick={() => onToggleHidden(n.path)} title={isHidden ? 'Show' : 'Hide'}>
             {isHidden ? '○' : '●'}
+          </button>
+          <button
+            className="ftrash"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(n.path);
+            }}
+            title="Delete this folder"
+          >
+            ✕
           </button>
         </div>
         {isOpen && kids.length > 0 && <div className="tkids">{kids.map((k) => row(k, depth + 1))}</div>}

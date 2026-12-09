@@ -175,6 +175,9 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
   const gs = useRef<Gesture | null>(null);
   /** last press on a folder label, to recognise a double-click (see onPointerDown) */
   const lastLabelClick = useRef<{ key: string; t: number } | null>(null);
+  /** same, for a tile: pointer capture retargets the native dblclick event to the
+   *  viewport, so opening the viewer on double-click is detected here instead */
+  const lastTileClick = useRef<{ id: string; t: number } | null>(null);
   const space = useRef(false);
 
   /* ---- visibility culling + level of detail ---- */
@@ -402,6 +405,17 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
 
     if (!panBtn && tileEl) {
       const id = tileEl.dataset.tile!;
+      if (!e.shiftKey) {
+        const now = performance.now();
+        const last = lastTileClick.current;
+        if (last && last.id === id && now - last.t < 420) {
+          lastTileClick.current = null;
+          vp.releasePointerCapture(e.pointerId);
+          propsRef.current.onOpen(id);
+          return;
+        }
+        lastTileClick.current = { id, t: now };
+      }
       const sel = selRef.current;
       const was = sel.has(id);
       let next: string[];

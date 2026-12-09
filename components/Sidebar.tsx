@@ -31,6 +31,8 @@ type Props = {
   hidden: string[];
   /** collapsed = a thin strip docked to the left edge, like a minimised window */
   collapsed: boolean;
+  /** drop-target id currently under a dragged tile ("folder:<path>"), for the hover highlight */
+  dropHover: string | null;
   onFly: (path: string) => void;
   onToggleHidden: (path: string) => void;
   onToggleCollapsed: () => void;
@@ -38,7 +40,7 @@ type Props = {
   onDelete: (path: string) => void;
 };
 
-export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidden, onToggleCollapsed, onRename, onDelete }: Props) {
+export default function Sidebar({ items, hidden, collapsed, dropHover, onFly, onToggleHidden, onToggleCollapsed, onRename, onDelete }: Props) {
   const tree = useMemo(() => buildTree(items), [items]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) =>
@@ -53,9 +55,14 @@ export default function Sidebar({ items, hidden, collapsed, onFly, onToggleHidde
     const kids = [...n.children.values()];
     const isOpen = open.has(n.path);
     const isHidden = hidden.some((h) => n.path === h || n.path.startsWith(`${h}/`));
+    const dropId = `folder:${n.path}`;
     return (
       <div key={n.path} className="tnode">
-        <div className={`frow${isHidden ? ' off' : ''}`} style={{ paddingLeft: 6 + depth * 12 }}>
+        <div
+          className={`frow${isHidden ? ' off' : ''}${dropHover === dropId ? ' hot' : ''}`}
+          data-drop={dropId}
+          style={{ paddingLeft: 6 + depth * 12 }}
+        >
           <button className="chev" onClick={() => toggle(n.path)} style={{ visibility: kids.length ? 'visible' : 'hidden' }}>
             {isOpen ? '▾' : '▸'}
           </button>

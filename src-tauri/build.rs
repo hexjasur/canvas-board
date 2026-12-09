@@ -11,6 +11,7 @@ fn main() {
         "save_board_state",
         "trash_item",
         "rename_item",
+        "move_item",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run tauri build script");

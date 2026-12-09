@@ -24,6 +24,16 @@ function cleanName(name: unknown): string | null {
   return n;
 }
 
+/** Like `absFor`, but "" means the root itself — a valid move destination, unlike an item id. */
+function destDirFor(rel: string): string | null {
+  if (rel.includes('\0') || rel.includes('\\')) return null;
+  if (rel === '') return config.root;
+  const abs = path.resolve(config.root, rel);
+  const r = path.relative(config.root, abs);
+  if (r.split(path.sep)[0] === '..' || path.isAbsolute(r)) return null;
+  return abs;
+}
+
 const err = (status: number, msg: string) => new Response(msg, { status });
 
 /**
@@ -67,8 +77,39 @@ async function rename(rel: string, abs: string, newName: string) {
   return Response.json({ ok: true, id: newRel });
 }
 
+/** Moves a file or folder into another folder in the root. Returns the new root-relative id. */
+async function move(rel: string, abs: string, destFolder: string) {
+  const st = await fs.stat(abs).catch(() => null);
+  if (!st) return err(404, 'not found');
+  if (st.isFile() && !MEDIA.has(path.extname(abs).toLowerCase())) return err(400, 'not a media file');
+  const destDir = destDirFor(destFolder);
+  if (destDir === null) return err(400, 'bad destination');
+  const destOk = destDir === config.root || (await fs.stat(destDir).then((s) => s.isDirectory(), () => false));
+  if (!destOk) return err(400, 'Destination is not a folder.');
+  if (st.isDirectory()) {
+    const rel2 = path.relative(abs, destDir);
+    if (rel2 === '' || (!rel2.startsWith('..') && !path.isAbsolute(rel2))) return err(400, "Can't move a folder into itself.");
+  }
+  const target = path.join(destDir, path.basename(abs));
+  if (target === abs) return Response.json({ ok: true, id: rel }); // already there
+  if (await fs.stat(target).then(() => true, () => false)) return err(409, 'A file or folder with this name already exists.');
+  try {
+    await fs.rename(abs, target);
+  } catch {
+    if (st.isDirectory()) {
+      await fs.cp(abs, target, { recursive: true });
+      await fs.rm(abs, { recursive: true, force: true });
+    } else {
+      await fs.copyFile(abs, target);
+      await fs.unlink(abs);
+    }
+  }
+  const newRel = path.relative(config.root, target).split(path.sep).join('/');
+  return Response.json({ ok: true, id: newRel });
+}
+
 export async function POST(req: Request) {
-  let body: { op?: string; id?: string; newName?: unknown };
+  let body: { op?: string; id?: string; newName?: unknown; destFolder?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -81,6 +122,10 @@ export async function POST(req: Request) {
     const name = cleanName(body.newName);
     if (!name) return err(400, 'Invalid name.');
     return rename(String(body.id), abs, name);
+  }
+  if (body.op === 'move') {
+    if (typeof body.destFolder !== 'string') return err(400, 'bad destination');
+    return move(String(body.id), abs, body.destFolder);
   }
   return err(400, 'unknown op');
 }

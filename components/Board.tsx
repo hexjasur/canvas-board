@@ -12,7 +12,7 @@ import {
   startThumbsDesktop,
 } from '@/lib/desktop';
 import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
-import { renameItem, trashItem } from '@/lib/fsops';
+import { moveItem, renameItem, trashItem } from '@/lib/fsops';
 import { useSettings, setSettings } from '@/lib/settings';
 import { ConfirmDialog, PromptDialog } from './Dialog';
 import SettingsDialog from './SettingsDialog';
@@ -317,6 +317,41 @@ export default function Board() {
     [update],
   );
 
+  /** Drag tiles onto a sidebar folder row ("folder:<path>") to move those files into it on disk. */
+  const moveSelectedToFolder = useCallback(
+    async (ids: string[], destPath: string) => {
+      sayBusy(ids.length === 1 ? 'Moving…' : `Moving ${ids.length} files…`);
+      const remap = new Map<string, string>();
+      let ok = 0;
+      let failed: string | null = null;
+      for (const id of ids) {
+        try {
+          const newId = await moveItem(id, destPath);
+          if (newId !== id) remap.set(id, newId);
+          ok++;
+        } catch (e) {
+          failed = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (remap.size) {
+        const mapId = (id: string) => remap.get(id) ?? id;
+        update((p) => ({
+          ...p,
+          tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.map(mapId) })),
+          overrides: Object.fromEntries(
+            Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([id, pos]) => [mapId(id), pos]))]),
+          ),
+        }));
+      }
+      setSelected(new Set());
+      sayBusy('Refreshing…');
+      await loadMedia(true);
+      const destName = destPath.split('/').pop() || 'root';
+      say(failed ? `${ok} moved · failed: ${failed}` : `${ok} moved to ${destName}`);
+    },
+    [update, loadMedia, say, sayBusy],
+  );
+
   const onDrop = useCallback(
     (ids: string[], dropId: string) => {
       if (dropId === 'all') return;
@@ -325,13 +360,17 @@ export default function Board() {
         say(`New tab · ${ids.length} item${ids.length > 1 ? 's' : ''}`);
         return;
       }
+      if (dropId.startsWith('folder:')) {
+        void moveSelectedToFolder(ids, dropId.slice('folder:'.length));
+        return;
+      }
       const t = persistRef.current.tabs.find((x) => x.id === dropId);
       if (!t) return;
       const fresh = ids.filter((id) => !t.ids.includes(id));
       if (fresh.length) update((p) => ({ ...p, tabs: p.tabs.map((x) => (x.id === dropId ? { ...x, ids: [...x.ids, ...fresh] } : x)) }));
       say(fresh.length ? `+${fresh.length} → ${t.name}` : `Already in ${t.name}`);
     },
-    [newTab, say, update],
+    [newTab, say, update, moveSelectedToFolder],
   );
 
   const commitMove = useCallback(
@@ -629,6 +668,7 @@ export default function Board() {
             items={items}
             hidden={hidden}
             collapsed={!sidebar}
+            dropHover={dropHover}
             onFly={flyToFolder}
             onToggleHidden={toggleHidden}
             onToggleCollapsed={() => setSidebar((s) => !s)}

@@ -26,6 +26,21 @@ export async function trashItem(id: string): Promise<void> {
   if (!res.ok) await failFrom(res);
 }
 
+/** Moves a file or folder into another folder on disk ("" = the root itself). Returns the item's new id. */
+export async function moveItem(id: string, destFolder: string): Promise<string> {
+  if (isDesktop()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<string>('move_item', { id, destFolder });
+  }
+  const res = await fetch('/api/fs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'move', id, destFolder }),
+  });
+  if (!res.ok) await failFrom(res);
+  return ((await res.json()) as { id: string }).id;
+}
+
 /** Renames a file or folder on disk. Returns the item's new id (root-relative path). */
 export async function renameItem(id: string, newName: string): Promise<string> {
   if (isDesktop()) {

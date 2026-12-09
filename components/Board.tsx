@@ -29,6 +29,7 @@ import Viewport, { type TileData } from './Viewport';
 
 const LS_KEY = 'canvas-board:state:v1';
 const SIDEBAR_W = 240;
+const PAN_STEP = 80; // screen px per arrow-key press
 const RAIL_W = 28;
 type Kind = 'all' | 'image' | 'video';
 
@@ -564,13 +565,18 @@ export default function Board() {
         case '/': e.preventDefault(); searchRef.current?.focus(); break;
         case '\\': setSidebar((s) => !s); break;
         case '?': setHelp((h) => !h); break;
+        // arrows pan the canvas (2D only — in 3D they belong to the fly controls)
+        case 'ArrowLeft': if (mode === '2d') { e.preventDefault(); cam.panBy(PAN_STEP, 0); } break;
+        case 'ArrowRight': if (mode === '2d') { e.preventDefault(); cam.panBy(-PAN_STEP, 0); } break;
+        case 'ArrowUp': if (mode === '2d') { e.preventDefault(); cam.panBy(0, PAN_STEP); } break;
+        case 'ArrowDown': if (mode === '2d') { e.preventDefault(); cam.panBy(0, -PAN_STEP); } break;
         case 'Enter': if (selected.size === 1) setLbId([...selected][0]); break;
         case 'Delete': case 'Backspace': askDelete([...selected]); break;
       }
     };
     window.addEventListener('keydown', kd);
     return () => window.removeEventListener('keydown', kd);
-  }, [lbId, help, selected, cam, fitAll, askDelete, switchBoard, update, modal, showSettings]);
+  }, [lbId, help, selected, cam, fitAll, askDelete, switchBoard, update, modal, showSettings, mode]);
 
   /* --------------------------------------------------------------- render */
   const clusters = !tab && persist.layout === 'folders' ? base.clusters : [];
@@ -768,7 +774,9 @@ export default function Board() {
               <dt>3</dt><dd>2D ⇄ 3D</dd>
               <dt>B</dt><dd>blur thumbnails (hover to peek)</dd>
               <dt>/</dt><dd>search</dd>
-              <dt>Ctrl+A · Esc · Del</dt><dd>select all · clear · remove from tab</dd>
+              <dt>← ↑ ↓ →</dt><dd>pan the canvas (2D)</dd>
+              <dt>Ctrl+A · Esc</dt><dd>select all · clear selection</dd>
+              <dt>Del</dt><dd>move selected to trash (asks first)</dd>
               <dt>Alt+1…9</dt><dd>switch tab</dd>
               <dt>double-click tab</dt><dd>rename</dd>
             </dl>

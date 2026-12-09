@@ -61,7 +61,7 @@ export default function Sidebar({ items, hidden, collapsed, dropHover, onFly, on
         <div
           className={`frow${isHidden ? ' off' : ''}${dropHover === dropId ? ' hot' : ''}`}
           data-drop={dropId}
-          style={{ paddingLeft: 6 + depth * 12 }}
+          style={{ paddingLeft: 6 }}
         >
           <button className="chev" onClick={() => toggle(n.path)} style={{ visibility: kids.length ? 'visible' : 'hidden' }}>
             {isOpen ? '▾' : '▸'}

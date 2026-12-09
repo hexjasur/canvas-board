@@ -127,7 +127,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .frow:hover .ftrash { opacity: .7; }
 .ftrash:hover { color: #ff8a80; opacity: 1; }
 /* nested levels get a vertical guide line, like a classic file-tree explorer */
-.tkids { margin-left: 10px; padding-left: 9px; border-left: 1px solid var(--line); }
+.tkids { margin-left: 4px; padding-left: 6px; border-left: 1px solid var(--line); }
 
 .zoombar { position: absolute; left: 40px; bottom: 14px; z-index: 40; display: flex; gap: 4px; padding: 4px; border-radius: var(--r-panel); background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); }
 .zoombar button { padding: 4px 10px; border-radius: var(--r-ctrl); color: var(--dim); font: 12px var(--mono); }

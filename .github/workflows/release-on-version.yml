@@ -1,0 +1,62 @@
+name: Release on version bump
+
+# When the version in package.json, src-tauri/tauri.conf.json and
+# src-tauri/Cargo.toml is raised on master, create the matching v<version> tag and
+# publish the desktop release. Merging a version bump is the release trigger; no tag
+# needs to be pushed by hand. If the tag already exists, nothing happens.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-on-version
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    name: Check version and tag
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read versions and decide
+        id: check
+        run: |
+          set -euo pipefail
+          PKG=$(node -p "require('./package.json').version")
+          TAURI=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(grep -m1 -A0 '^version' src-tauri/Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
+          echo "package.json=$PKG tauri.conf.json=$TAURI Cargo.toml=$CARGO"
+          if [ "$PKG" != "$TAURI" ] || [ "$PKG" != "$CARGO" ]; then
+            echo "::error::Version mismatch: package.json, tauri.conf.json and Cargo.toml must all be $PKG."
+            exit 1
+          fi
+          TAG="v$PKG"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists. Nothing to release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New version $TAG — creating tag."
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Canvas Board $TAG"
+            git push origin "$TAG"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: Build and publish
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check-version.outputs.tag }}
+    secrets: inherit

@@ -135,9 +135,14 @@ async fn scan_media(app: AppHandle) -> Result<ScanDto, String> {
         });
     };
     let scan_root = root.clone();
-    let out = tauri::async_runtime::spawn_blocking(move || media::scan(&scan_root, media::DESKTOP_IGNORE))
-        .await
-        .map_err(|e| e.to_string())?;
+    let progress_app = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        media::scan_with_progress(&scan_root, media::DESKTOP_IGNORE, |n| {
+            let _ = progress_app.emit("canvas-board://scan-progress", n);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(ScanDto {
         root: name_of(&root),
         root_path: root.display().to_string(),
@@ -218,11 +223,102 @@ fn item_path(app: &AppHandle, id: &str) -> Result<(PathBuf, PathBuf), String> {
     Ok((root_canon, canon))
 }
 
+/// Resolves a root-relative folder path ("" = the open folder's own root) to
+/// its canonical absolute directory, for use as a move destination (unlike
+/// `item_path`, the root itself is a valid answer here).
+fn folder_dir(app: &AppHandle, dest: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = app.state::<Shared>().lock().unwrap().root.clone().ok_or("no folder open")?;
+    let root_canon = root.canonicalize().map_err(|e| e.to_string())?;
+    if dest.is_empty() {
+        return Ok((root_canon.clone(), root_canon));
+    }
+    if dest.contains('\\') || dest.split('/').any(|p| p == ".." || p.is_empty()) {
+        return Err("bad path".into());
+    }
+    let canon = root.join(dest).canonicalize().map_err(|e| e.to_string())?;
+    if !canon.starts_with(&root_canon) {
+        return Err("bad path".into());
+    }
+    if !canon.is_dir() {
+        return Err("Destination is not a folder.".into());
+    }
+    Ok((root_canon, canon))
+}
+
+/// Copies a whole directory tree, used as the cross-device fallback for a move
+/// (`fs::rename` fails across filesystems/drives).
+fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in walkdir::WalkDir::new(from) {
+        let entry = entry.map_err(std::io::Error::other)?;
+        let rel = entry.path().strip_prefix(from).map_err(std::io::Error::other)?;
+        let dest = to.join(rel);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&dest)?;
+        } else {
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
 /// Moves a file or folder to the system recycle bin / trash (recoverable).
 #[tauri::command]
 fn trash_item(app: AppHandle, id: String) -> Result<(), String> {
     let (_, abs) = item_path(&app, &id)?;
     trash::delete(&abs).map_err(|e| e.to_string())
+}
+
+/// Opens the OS file manager with the item selected (Explorer / Finder), or with
+/// its parent folder open where the platform can't select (Linux).
+#[tauri::command]
+fn reveal_item(app: AppHandle, id: String) -> Result<(), String> {
+    let (_, abs) = item_path(&app, &id)?;
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(format!("/select,{}", abs.display())).status();
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg("-R").arg(&abs).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = {
+        let dir = if abs.is_dir() { abs.clone() } else { abs.parent().map(|p| p.to_path_buf()).unwrap_or(abs.clone()) };
+        std::process::Command::new("xdg-open").arg(dir).status()
+    };
+    status.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Moves a file or folder into another folder in the open tree (drag onto the
+/// sidebar). Returns the item's new root-relative id.
+#[tauri::command]
+fn move_item(app: AppHandle, id: String, dest_folder: String) -> Result<String, String> {
+    let (root, abs) = item_path(&app, &id)?;
+    let (_, dest_dir) = folder_dir(&app, &dest_folder)?;
+    let is_dir = abs.is_dir();
+    if is_dir && (dest_dir == abs || dest_dir.starts_with(&abs)) {
+        return Err("Can't move a folder into itself.".into());
+    }
+    let name = abs.file_name().ok_or("bad path")?;
+    let target = dest_dir.join(name);
+    if target == abs {
+        // already in that folder — a no-op, not an error
+        let rel = abs.strip_prefix(&root).map_err(|e| e.to_string())?;
+        return Ok(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"));
+    }
+    if target.exists() {
+        return Err("A file or folder with this name already exists.".into());
+    }
+    if std::fs::rename(&abs, &target).is_err() {
+        if is_dir {
+            copy_dir_recursive(&abs, &target).map_err(|e| e.to_string())?;
+            std::fs::remove_dir_all(&abs).map_err(|e| e.to_string())?;
+        } else {
+            std::fs::copy(&abs, &target).map_err(|e| e.to_string())?;
+            std::fs::remove_file(&abs).map_err(|e| e.to_string())?;
+        }
+    }
+    let rel = target.strip_prefix(&root).map_err(|e| e.to_string())?;
+    Ok(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))
 }
 
 /// Renames a file or folder on disk. Returns the item's new root-relative id.
@@ -349,6 +445,8 @@ pub fn run() {
             save_board_state,
             trash_item,
             rename_item,
+            move_item,
+            reveal_item,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

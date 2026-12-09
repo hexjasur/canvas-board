@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "build:desktop": "node scripts/desktop-build.mjs"
+    "build:desktop": "node scripts/desktop-build.mjs",
+    "test:fs": "node --test scripts/fs-api.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

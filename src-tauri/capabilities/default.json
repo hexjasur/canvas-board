@@ -24,6 +24,8 @@
     "allow-save-board-state",
     "allow-start-thumbs",
     "allow-trash-item",
-    "allow-rename-item"
+    "allow-rename-item",
+    "allow-move-item",
+    "allow-reveal-item"
   ]
 }

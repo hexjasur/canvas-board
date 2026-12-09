@@ -5,13 +5,14 @@ import { createCamera } from '@/lib/camera';
 import {
   isDesktop,
   loadBoardStateDesktop,
+  onScanProgress,
   onThumbsDesktop,
   saveBoardStateDesktop,
   scanMediaDesktop,
   startThumbsDesktop,
 } from '@/lib/desktop';
 import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
-import { renameItem, trashItem } from '@/lib/fsops';
+import { moveItem, renameItem, revealItem, trashItem } from '@/lib/fsops';
 import { useSettings, setSettings } from '@/lib/settings';
 import { ConfirmDialog, PromptDialog } from './Dialog';
 import SettingsDialog from './SettingsDialog';
@@ -28,6 +29,7 @@ import Viewport, { type TileData } from './Viewport';
 
 const LS_KEY = 'canvas-board:state:v1';
 const SIDEBAR_W = 240;
+const PAN_STEP = 80; // screen px per arrow-key press
 const RAIL_W = 28;
 type Kind = 'all' | 'image' | 'video';
 
@@ -42,6 +44,8 @@ export default function Board() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   // true for the whole scan, including re-scans after a folder is picked (status stays 'ready' then)
   const [scanning, setScanning] = useState(true);
+  // running "files found" count from the desktop scan; 0 before the first batch (or on web, always)
+  const [scanCount, setScanCount] = useState(0);
   const [persist, setPersist] = useState<Persisted>(DEFAULT_STATE);
   const [stateLoaded, setStateLoaded] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -59,6 +63,7 @@ export default function Board() {
   /** the one open dialog, if any: delete confirmation or a rename prompt */
   const [modal, setModal] = useState<
     | { kind: 'delete'; ids: string[] }
+    | { kind: 'delete-folder'; path: string }
     | { kind: 'rename'; id: string; isFolder: boolean; name: string }
     | null
   >(null);
@@ -68,6 +73,18 @@ export default function Board() {
     window.clearTimeout((say as unknown as { t?: number }).t);
     (say as unknown as { t?: number }).t = window.setTimeout(() => setToast(null), 2200);
   }, []);
+  /** Same, but doesn't auto-hide — for "still working" messages ahead of a slow rescan;
+   *  the next `say()` (the result) replaces it and resumes the normal auto-hide. */
+  const sayBusy = useCallback((msg: string) => {
+    window.clearTimeout((say as unknown as { t?: number }).t);
+    setToast(msg);
+  }, [say]);
+  // keeps a "Refreshing…"/"Scanning…" busy toast's count current as scan-progress events arrive
+  useEffect(() => {
+    if (!scanCount) return;
+    setToast((t) => (t && /^(Refreshing|Scanning)/.test(t) ? `Refreshing… ${scanCount.toLocaleString()} files found` : t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanCount]);
 
   // native thumbnails arrive in batches from the background job
   useEffect(() => {
@@ -77,9 +94,18 @@ export default function Board() {
     return () => off?.();
   }, []);
 
+  // running file count from the Rust side while a (re)scan is in flight
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off: (() => void) | undefined;
+    void onScanProgress(setScanCount).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+
   /* ------------------------------------------------------------ load data */
   const loadMedia = useCallback(async (refresh = false) => {
     setScanning(true);
+    setScanCount(0);
     try {
       if (isDesktop()) {
         const d = await scanMediaDesktop();
@@ -292,6 +318,41 @@ export default function Board() {
     [update],
   );
 
+  /** Drag tiles onto a sidebar folder row ("folder:<path>") to move those files into it on disk. */
+  const moveSelectedToFolder = useCallback(
+    async (ids: string[], destPath: string) => {
+      sayBusy(ids.length === 1 ? 'Moving…' : `Moving ${ids.length} files…`);
+      const remap = new Map<string, string>();
+      let ok = 0;
+      let failed: string | null = null;
+      for (const id of ids) {
+        try {
+          const newId = await moveItem(id, destPath);
+          if (newId !== id) remap.set(id, newId);
+          ok++;
+        } catch (e) {
+          failed = e instanceof Error ? e.message : String(e);
+        }
+      }
+      if (remap.size) {
+        const mapId = (id: string) => remap.get(id) ?? id;
+        update((p) => ({
+          ...p,
+          tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.map(mapId) })),
+          overrides: Object.fromEntries(
+            Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([id, pos]) => [mapId(id), pos]))]),
+          ),
+        }));
+      }
+      setSelected(new Set());
+      sayBusy('Refreshing…');
+      await loadMedia(true);
+      const destName = destPath.split('/').pop() || 'root';
+      say(failed ? `${ok} moved · failed: ${failed}` : `${ok} moved to ${destName}`);
+    },
+    [update, loadMedia, say, sayBusy],
+  );
+
   const onDrop = useCallback(
     (ids: string[], dropId: string) => {
       if (dropId === 'all') return;
@@ -300,13 +361,17 @@ export default function Board() {
         say(`New tab · ${ids.length} item${ids.length > 1 ? 's' : ''}`);
         return;
       }
+      if (dropId.startsWith('folder:')) {
+        void moveSelectedToFolder(ids, dropId.slice('folder:'.length));
+        return;
+      }
       const t = persistRef.current.tabs.find((x) => x.id === dropId);
       if (!t) return;
       const fresh = ids.filter((id) => !t.ids.includes(id));
       if (fresh.length) update((p) => ({ ...p, tabs: p.tabs.map((x) => (x.id === dropId ? { ...x, ids: [...x.ids, ...fresh] } : x)) }));
       say(fresh.length ? `+${fresh.length} → ${t.name}` : `Already in ${t.name}`);
     },
-    [newTab, say, update],
+    [newTab, say, update, moveSelectedToFolder],
   );
 
   const commitMove = useCallback(
@@ -363,6 +428,7 @@ export default function Board() {
   const doDelete = useCallback(
     async (ids: string[]) => {
       setModal(null);
+      sayBusy(ids.length === 1 ? 'Moving to trash…' : `Moving ${ids.length} files to trash…`);
       let ok = 0;
       let failed: string | null = null;
       for (const id of ids) {
@@ -382,10 +448,38 @@ export default function Board() {
         ),
       }));
       setSelected(new Set());
+      sayBusy('Refreshing…');
       await loadMedia(true);
       say(failed ? `${ok} moved to trash · failed: ${failed}` : `${ok} moved to trash`);
     },
-    [update, loadMedia, say],
+    [update, loadMedia, say, sayBusy],
+  );
+
+  const doDeleteFolder = useCallback(
+    async (path: string) => {
+      setModal(null);
+      const name = path.split('/').pop() || path;
+      sayBusy(`Moving "${name}" to trash…`);
+      try {
+        await trashItem(path);
+        const under = (id: string) => id === path || id.startsWith(`${path}/`);
+        update((p) => ({
+          ...p,
+          tabs: p.tabs.map((t) => ({ ...t, ids: t.ids.filter((id) => !under(id)) })),
+          overrides: Object.fromEntries(
+            Object.entries(p.overrides).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([id]) => !under(id)))]),
+          ),
+          hidden: p.hidden.filter((h) => !under(h)),
+        }));
+        setSelected((s) => new Set([...s].filter((id) => !under(id))));
+        sayBusy('Refreshing…');
+        await loadMedia(true);
+        say(`Folder moved to trash: ${name}`);
+      } catch (e) {
+        say(`Couldn’t delete folder: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [update, loadMedia, say, sayBusy],
   );
 
   const doRename = useCallback(
@@ -395,20 +489,25 @@ export default function Board() {
       let name = value;
       const dot = target.name.lastIndexOf('.');
       if (!target.isFolder && dot > 0 && !value.includes('.')) name = value + target.name.slice(dot);
+      sayBusy(target.isFolder ? 'Renaming folder…' : 'Renaming file…');
       try {
         const newId = await renameItem(target.id, name);
         if (newId !== target.id) remapIds(target.id, newId);
+        sayBusy('Refreshing…');
         await loadMedia(true);
         say(`Renamed to: ${name}`);
       } catch (e) {
         say(`Couldn’t rename: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [remapIds, loadMedia, say],
+    [remapIds, loadMedia, say, sayBusy],
   );
 
   const askDelete = useCallback((ids: string[]) => {
     if (ids.length) setModal({ kind: 'delete', ids });
+  }, []);
+  const askDeleteFolder = useCallback((path: string) => {
+    if (path) setModal({ kind: 'delete-folder', path });
   }, []);
   const askRenameFolder = useCallback((path: string) => {
     setModal({ kind: 'rename', id: path, isFolder: true, name: path.split('/').pop() || path });
@@ -466,13 +565,18 @@ export default function Board() {
         case '/': e.preventDefault(); searchRef.current?.focus(); break;
         case '\\': setSidebar((s) => !s); break;
         case '?': setHelp((h) => !h); break;
+        // arrows pan the canvas (2D only — in 3D they belong to the fly controls)
+        case 'ArrowLeft': if (mode === '2d') { e.preventDefault(); cam.panBy(PAN_STEP, 0); } break;
+        case 'ArrowRight': if (mode === '2d') { e.preventDefault(); cam.panBy(-PAN_STEP, 0); } break;
+        case 'ArrowUp': if (mode === '2d') { e.preventDefault(); cam.panBy(0, PAN_STEP); } break;
+        case 'ArrowDown': if (mode === '2d') { e.preventDefault(); cam.panBy(0, -PAN_STEP); } break;
         case 'Enter': if (selected.size === 1) setLbId([...selected][0]); break;
         case 'Delete': case 'Backspace': askDelete([...selected]); break;
       }
     };
     window.addEventListener('keydown', kd);
     return () => window.removeEventListener('keydown', kd);
-  }, [lbId, help, selected, cam, fitAll, askDelete, switchBoard, update, modal, showSettings]);
+  }, [lbId, help, selected, cam, fitAll, askDelete, switchBoard, update, modal, showSettings, mode]);
 
   /* --------------------------------------------------------------- render */
   const clusters = !tab && persist.layout === 'folders' ? base.clusters : [];
@@ -536,7 +640,9 @@ export default function Board() {
         </div>
       </header>
 
-      {(status === 'loading' || (scanning && !items.length)) && <div className="center">Scanning folder…</div>}
+      {(status === 'loading' || (scanning && !items.length)) && (
+        <div className="center">Scanning folder…{scanCount > 0 ? ` ${scanCount.toLocaleString()} files found` : ''}</div>
+      )}
       {status === 'ready' && !scanning && !items.length && !desk && (
         <div className="center">
           <p>No images found under the media root.</p>
@@ -568,10 +674,12 @@ export default function Board() {
             items={items}
             hidden={hidden}
             collapsed={!sidebar}
+            dropHover={dropHover}
             onFly={flyToFolder}
             onToggleHidden={toggleHidden}
             onToggleCollapsed={() => setSidebar((s) => !s)}
             onRename={askRenameFolder}
+            onDelete={askDeleteFolder}
           />
           <div className="zoombar">
             <button onClick={() => cam.zoomBy(1 / 1.35)}>−</button>
@@ -590,6 +698,11 @@ export default function Board() {
           <b>{selArr.length} selected</b>
           {selArr.length === 1 && <button onClick={() => setLbId(selArr[0])}>Open</button>}
           {selArr.length === 1 && <button onClick={() => askRenameFile(selArr[0])}>Rename</button>}
+          {selArr.length === 1 && isDesktop() && (
+            <button onClick={() => void revealItem(selArr[0]).catch((e) => say(`Couldn’t open: ${e instanceof Error ? e.message : String(e)}`))}>
+              Show in folder
+            </button>
+          )}
           <button className="danger" onClick={() => askDelete(selArr)}>Delete</button>
           {tab && <button onClick={removeFromTab}>Remove from tab</button>}
           <button onClick={() => setSelected(new Set())}>Clear</button>
@@ -618,6 +731,17 @@ export default function Board() {
           no="No"
           danger
           onYes={() => void doDelete(modal.ids)}
+          onNo={() => setModal(null)}
+        />
+      )}
+      {modal?.kind === 'delete-folder' && (
+        <ConfirmDialog
+          title={`Delete folder "${modal.path.split('/').pop() || modal.path}"?`}
+          body="The folder and everything inside it goes to the trash — you can restore it later."
+          yes="Yes, delete"
+          no="No"
+          danger
+          onYes={() => void doDeleteFolder(modal.path)}
           onNo={() => setModal(null)}
         />
       )}
@@ -650,7 +774,9 @@ export default function Board() {
               <dt>3</dt><dd>2D ⇄ 3D</dd>
               <dt>B</dt><dd>blur thumbnails (hover to peek)</dd>
               <dt>/</dt><dd>search</dd>
-              <dt>Ctrl+A · Esc · Del</dt><dd>select all · clear · remove from tab</dd>
+              <dt>← ↑ ↓ →</dt><dd>pan the canvas (2D)</dd>
+              <dt>Ctrl+A · Esc</dt><dd>select all · clear selection</dd>
+              <dt>Del</dt><dd>move selected to trash (asks first)</dd>
               <dt>Alt+1…9</dt><dd>switch tab</dd>
               <dt>double-click tab</dt><dd>rename</dd>
             </dl>

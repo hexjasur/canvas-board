@@ -42,6 +42,9 @@ jobs:
           MEDIA_ROOT="$RUNNER_TEMP/empty-media" PORT=3000 npm run start > server.log 2>&1 &
           BASE_URL=http://localhost:3000 npm run smoke || { echo '--- server.log ---'; cat server.log; exit 1; }
 
+      - name: File operation tests (rename, move, trash, path guards)
+        run: npm run test:fs
+
   docker:
     name: Docker image builds and serves
     runs-on: ubuntu-latest

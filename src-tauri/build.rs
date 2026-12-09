@@ -12,6 +12,7 @@ fn main() {
         "trash_item",
         "rename_item",
         "move_item",
+        "reveal_item",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run tauri build script");

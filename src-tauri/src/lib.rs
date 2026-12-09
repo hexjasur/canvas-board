@@ -271,6 +271,23 @@ fn trash_item(app: AppHandle, id: String) -> Result<(), String> {
     trash::delete(&abs).map_err(|e| e.to_string())
 }
 
+/// Opens the OS file manager with the item selected (Explorer / Finder), or with
+/// its parent folder open where the platform can't select (Linux).
+#[tauri::command]
+fn reveal_item(app: AppHandle, id: String) -> Result<(), String> {
+    let (_, abs) = item_path(&app, &id)?;
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(format!("/select,{}", abs.display())).status();
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg("-R").arg(&abs).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = {
+        let dir = if abs.is_dir() { abs.clone() } else { abs.parent().map(|p| p.to_path_buf()).unwrap_or(abs.clone()) };
+        std::process::Command::new("xdg-open").arg(dir).status()
+    };
+    status.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Moves a file or folder into another folder in the open tree (drag onto the
 /// sidebar). Returns the item's new root-relative id.
 #[tauri::command]
@@ -429,6 +446,7 @@ pub fn run() {
             trash_item,
             rename_item,
             move_item,
+            reveal_item,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

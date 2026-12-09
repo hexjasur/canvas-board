@@ -26,6 +26,13 @@ export async function trashItem(id: string): Promise<void> {
   if (!res.ok) await failFrom(res);
 }
 
+/** Opens the OS file manager on the item. Desktop only — the web build has no file manager to open. */
+export async function revealItem(id: string): Promise<void> {
+  if (!isDesktop()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('reveal_item', { id });
+}
+
 /** Moves a file or folder into another folder on disk ("" = the root itself). Returns the item's new id. */
 export async function moveItem(id: string, destFolder: string): Promise<string> {
   if (isDesktop()) {

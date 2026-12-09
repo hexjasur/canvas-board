@@ -12,7 +12,7 @@ import {
   startThumbsDesktop,
 } from '@/lib/desktop';
 import { addThumbs, resetThumbs, setDesktopRoot } from '@/lib/urls';
-import { moveItem, renameItem, trashItem } from '@/lib/fsops';
+import { moveItem, renameItem, revealItem, trashItem } from '@/lib/fsops';
 import { useSettings, setSettings } from '@/lib/settings';
 import { ConfirmDialog, PromptDialog } from './Dialog';
 import SettingsDialog from './SettingsDialog';
@@ -692,6 +692,11 @@ export default function Board() {
           <b>{selArr.length} selected</b>
           {selArr.length === 1 && <button onClick={() => setLbId(selArr[0])}>Open</button>}
           {selArr.length === 1 && <button onClick={() => askRenameFile(selArr[0])}>Rename</button>}
+          {selArr.length === 1 && isDesktop() && (
+            <button onClick={() => void revealItem(selArr[0]).catch((e) => say(`Couldn’t open: ${e instanceof Error ? e.message : String(e)}`))}>
+              Show in folder
+            </button>
+          )}
           <button className="danger" onClick={() => askDelete(selArr)}>Delete</button>
           {tab && <button onClick={removeFromTab}>Remove from tab</button>}
           <button onClick={() => setSelected(new Set())}>Clear</button>

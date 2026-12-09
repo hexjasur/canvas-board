@@ -7,6 +7,13 @@ name: Release desktop app
 on:
   push:
     tags: ['v*.*.*']
+  # called by release-on-version.yml after it creates the tag for a new version
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Tag to build and publish, e.g. v1.0.6'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:

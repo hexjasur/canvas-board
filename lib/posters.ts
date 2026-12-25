@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Still images for files the browser cannot show as a picture (videos).
+ * Still images for files the browser cannot show as a picture (videos, 3D models).
  * A poster is made at most once per file, one file at a time, only for tiles
  * that are actually on screen, and kept in IndexedDB. The board then holds a
  * small image instead of a live decoder per tile.
@@ -13,6 +13,8 @@ import { fileUrl } from './urls';
 
 const VIDEO_PX = 640;
 const TIMEOUT_MS = 10_000;
+/** bigger models get a poster only after they have been opened once: parsing them unasked can stall the app */
+export const AUTO_POSTER_MAX_BYTES = 100 * 1024 * 1024;
 
 /** object URL, or null when no poster can be made */
 const done = new Map<string, string | null>();
@@ -21,6 +23,7 @@ const queue = new Map<string, { item: MediaItem; refs: number }>();
 let version = 0;
 let busy = false;
 let paused = false;
+let usedRenderer = false;
 const subs = new Set<() => void>();
 
 const subscribe = (cb: () => void) => {
@@ -57,15 +60,24 @@ async function pump() {
       const [key, { item }] = next;
       let blob: Blob | null = null;
       try {
-        blob = await captureVideo(fileUrl(item));
+        if (item.kind === 'model') {
+          usedRenderer = true;
+          const { renderModelPoster } = await import('./model');
+          blob = await renderModelPoster(fileUrl(item));
+        } else blob = await captureVideo(fileUrl(item));
         if (blob) await putCachedThumb(key, blob);
       } catch {
-        /* unsupported codec or broken file: the tile keeps its placeholder */
+        /* unsupported codec, broken or compressed-in-an-unknown-way file: keep the placeholder */
       }
       settle(key, blob);
     }
   } finally {
     busy = false;
+    // give the hidden WebGL context back once there is nothing left to draw
+    if (usedRenderer && (!queue.size || paused)) {
+      usedRenderer = false;
+      void import('./model').then((m) => !busy && m.releasePosterRenderer()).catch(() => {});
+    }
   }
 }
 
@@ -104,6 +116,18 @@ function captureVideo(url: string): Promise<Blob | null> {
   });
 }
 
+/** Stores a poster made elsewhere (the viewer), unless there already is one. */
+export function offerPoster(item: MediaItem, make: () => Promise<Blob | null>) {
+  const key = keyOf(item);
+  if (done.get(key)) return;
+  const made = make(); // start now: the WebGL buffer is only readable in this task
+  void made.then(async (blob) => {
+    if (!blob || done.get(key)) return;
+    await putCachedThumb(key, blob);
+    settle(key, blob);
+  });
+}
+
 /** A poster already in memory, without asking for one. */
 export const peekPoster = (it: MediaItem) => done.get(keyOf(it)) ?? null;
 
@@ -122,7 +146,7 @@ export function usePoster(item: MediaItem, enabled: boolean, generate = true): s
     void getCachedThumb(key).then((blob) => {
       if (cancelled || done.has(key)) return;
       if (blob) return settle(key, blob);
-      if (!generate) return;
+      if (!generate || (item.kind === 'model' && item.size > AUTO_POSTER_MAX_BYTES)) return;
       const entry = queue.get(key);
       if (entry) entry.refs++;
       else queue.set(key, { item, refs: 1 });

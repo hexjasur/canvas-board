@@ -11,6 +11,8 @@ use walkdir::WalkDir;
 
 pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "tif", "tiff", "svg"];
 pub const VIDEO_EXT: &[&str] = &["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
+/// Only .glb: a .gltf points at separate files that asset URLs cannot resolve.
+pub const MODEL_EXT: &[&str] = &["glb"];
 /// Folders skipped on desktop. Deliberately short: names like "cache" or "gui"
 /// are common in ordinary photo folders, so they are not skipped here.
 pub const DESKTOP_IGNORE: &[&str] = &["node_modules", ".git", "__pycache__", "canvas-board"];
@@ -33,7 +35,7 @@ pub struct MediaItem {
     pub size: u64,
 }
 
-/// Lists every image and video under `root`. Image sizes come from the file
+/// Lists every image, video and 3D model under `root`. Image sizes come from the file
 /// header only, so this stays fast even for large folders.
 pub struct ScanOutput {
     pub items: Vec<MediaItem>,
@@ -95,6 +97,8 @@ fn scan_inner(root: &Path, ignore: &[&str], on_progress: &mut dyn FnMut(usize)) 
             "image"
         } else if VIDEO_EXT.contains(&ext.as_str()) {
             "video"
+        } else if MODEL_EXT.contains(&ext.as_str()) {
+            "model"
         } else {
             continue;
         };
@@ -111,6 +115,8 @@ fn scan_inner(root: &Path, ignore: &[&str], on_progress: &mut dyn FnMut(usize)) 
         };
         let (w, h) = if kind == "video" {
             (1280, 720)
+        } else if kind == "model" {
+            (1000, 1000)
         } else {
             imagesize::size(path).map(|s| (s.width as u32, s.height as u32)).unwrap_or((0, 0))
         };

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { clamp } from '@/lib/layout';
+import { usePoster } from '@/lib/posters';
 import { useCachedThumbSrc } from '@/lib/thumbCache';
 import { useSettings } from '@/lib/settings';
 import type { MediaItem } from '@/lib/types';
@@ -42,6 +43,13 @@ function Card3DImg({ item }: { item: MediaItem }) {
   const src = useCachedThumbSrc(thumbUrl(item, 256));
   // eslint-disable-next-line @next/next/no-img-element
   return src ? <img src={src} alt="" draggable={false} /> : <div className="vph" />;
+}
+
+/** Videos and models in the gallery: a still only if one already exists (rendering one here would stutter). */
+function Card3DStill({ item }: { item: MediaItem }) {
+  const src = usePoster(item, true, false);
+  // eslint-disable-next-line @next/next/no-img-element
+  return src ? <img src={src} alt="" draggable={false} /> : <div className="vph"><span>{item.kind === 'video' ? '▶' : '◆'}</span></div>;
 }
 
 type Mode3D = 'sphere' | 'helix' | 'wall' | 'cloud';
@@ -383,7 +391,7 @@ export default function Gallery3D({ items, blur, onOpen }: Props) {
                   if (st.current.moved < 6) onOpen(c.item.id);
                 }}
               >
-                {c.item.kind === 'image' ? <Card3DImg item={c.item} /> : <div className="vph"><span>▶</span></div>}
+                {c.item.kind === 'image' ? <Card3DImg item={c.item} /> : <Card3DStill item={c.item} />}
               </div>
             </div>
           ))}

@@ -1,8 +1,12 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '@/lib/types';
 import { fileUrl } from '@/lib/urls';
+
+// three.js is downloaded the first time a model is opened, not before
+const ModelViewer = dynamic(() => import('./ModelViewer'), { ssr: false, loading: () => <div className="mvmsg">Loading viewer…</div> });
 
 const fmtSize = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`);
 const fmtDate = (ms: number) => {
@@ -195,6 +199,8 @@ export default function Lightbox({
               cursor: z.z > 1 ? (z.drag ? 'grabbing' : 'grab') : 'zoom-in',
             }}
           />
+        ) : it.kind === 'model' ? (
+          <ModelViewer key={it.id} item={it} />
         ) : (
           <video key={it.id} src={fileUrl(it)} controls autoPlay loop />
         )}
@@ -223,7 +229,7 @@ export default function Lightbox({
           <b title={it.folder ? `${it.folder}/${it.name}` : it.name}>{it.name}</b>
           <span>{it.folder || '/'}</span>
           <span>
-            {it.w ? `${it.w}×${it.h} · ` : ''}
+            {it.w && it.kind !== 'model' ? `${it.w}×${it.h} · ` : ''}
             {fmtSize(it.size)}
             {it.mtime ? ` · ${fmtDate(it.mtime)}` : ''} · {index + 1}/{list.length}
             {z.z > 1 ? ` · ${Math.round(z.z * 100)}%` : ''}

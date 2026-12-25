@@ -14,6 +14,7 @@ export const stateDir = process.env.CANVAS_STATE_DIR || path.join(process.cwd(),
 
 const IMG = new Set(config.imageExt);
 const VID = new Set(config.videoExt);
+const MODEL = new Set(config.modelExt);
 const IGNORE = new Set(config.ignoreDirs.map((s) => s.toLowerCase()));
 
 /** Resolve a root-relative path safely. Returns null if it escapes the root. */
@@ -23,11 +24,11 @@ export function resolveSafe(rel: string): string | null {
   const r = path.relative(config.root, abs);
   if (r === '' || r.startsWith('..') || path.isAbsolute(r)) return null;
   const ext = path.extname(abs).toLowerCase();
-  if (!IMG.has(ext) && !VID.has(ext)) return null;
+  if (!IMG.has(ext) && !VID.has(ext) && !MODEL.has(ext)) return null;
   return abs;
 }
 
-type Raw = { rel: string; abs: string; kind: 'image' | 'video'; mtime: number; size: number };
+type Raw = { rel: string; abs: string; kind: MediaItem['kind']; mtime: number; size: number };
 
 async function walk(absDir: string, relDir: string, out: Raw[]) {
   let entries;
@@ -45,7 +46,7 @@ async function walk(absDir: string, relDir: string, out: Raw[]) {
       await walk(abs, rel, out);
     } else if (e.isFile()) {
       const ext = path.extname(e.name).toLowerCase();
-      const kind = IMG.has(ext) ? 'image' : VID.has(ext) ? 'video' : null;
+      const kind = IMG.has(ext) ? 'image' : VID.has(ext) ? 'video' : MODEL.has(ext) ? 'model' : null;
       if (!kind) continue;
       const st = await fs.stat(abs).catch(() => null);
       if (!st) continue;
@@ -74,6 +75,10 @@ async function readDims(raws: Raw[]): Promise<Map<string, [number, number]>> {
   for (const r of raws) {
     if (r.kind === 'video') {
       out.set(r.rel, [1280, 720]);
+      continue;
+    }
+    if (r.kind === 'model') {
+      out.set(r.rel, [1000, 1000]); // no natural size: square tile
       continue;
     }
     const hit = cache[key(r)];

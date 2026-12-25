@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import type { CameraApi } from '@/lib/camera';
 import type { Cluster } from '@/lib/layout';
 import { TILE_W } from '@/lib/layout';
-import { usePoster } from '@/lib/posters';
+import { peekPoster, usePoster } from '@/lib/posters';
 import { useCachedThumbSrc } from '@/lib/thumbCache';
 import type { MediaItem, Rect } from '@/lib/types';
 import { fileUrl, subscribeThumbs, thumbUrl, thumbVersion } from '@/lib/urls';
@@ -81,7 +81,8 @@ const TileView = memo(
     const isVideo = item.kind === 'video';
     // a video decoder exists only for the tile under the pointer; the rest show a still
     const [hover, setHover] = useState(false);
-    const poster = usePoster(item, isVideo && lod >= 2);
+    const isModel = item.kind === 'model';
+    const poster = usePoster(item, isVideo ? lod >= 2 : isModel && lod > 0);
     return (
       <div
         ref={ref}
@@ -94,16 +95,16 @@ const TileView = memo(
           onMouseEnter={isVideo ? () => setHover(true) : undefined}
           onMouseLeave={isVideo ? () => setHover(false) : undefined}
         >
-          {lod > 0 && !isVideo && (
+          {lod > 0 && item.kind === 'image' && (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <ThumbImg item={item} w={256} className="lo" />
               {lod >= 2 && <HiImg key={lod} item={item} w={lod >= 3 ? 1280 : 640} />}
             </>
           )}
-          {isVideo && lod > 0 && (
+          {(isVideo || isModel) && lod > 0 && (
             <div className="vph">
-              <span>▶</span>
+              <span>{isVideo ? '▶' : poster ? '' : '◆'}</span>
             </div>
           )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -111,7 +112,7 @@ const TileView = memo(
           {isVideo && hover && lod >= 2 && (
             <video className="hi on" src={fileUrl(item)} autoPlay muted loop playsInline draggable={false} />
           )}
-          {isVideo && <span className="badge">VIDEO</span>}
+          {(isVideo || isModel) && <span className="badge">{isVideo ? 'VIDEO' : '3D'}</span>}
           <span className="cap">{item.name}</span>
         </div>
       </div>
@@ -331,7 +332,7 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
     const ghost = ghostRef.current;
     const first = byIdRef.current.get(g.dragIds[0])?.item;
     if (ghost && first) {
-      const preview = first.kind === 'image' ? thumbUrl(first, 256) : '';
+      const preview = first.kind === 'image' ? thumbUrl(first, 256) : peekPoster(first);
       ghost.style.backgroundImage = preview ? `url(${preview})` : 'none';
       ghost.dataset.count = g.dragIds.length > 1 ? String(g.dragIds.length) : '';
     }

@@ -6,7 +6,7 @@ import { stateDir } from '@/lib/scan';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MEDIA = new Set([...config.imageExt, ...config.videoExt].map((e) => e.toLowerCase()));
+const MEDIA = new Set([...config.imageExt, ...config.videoExt, ...config.modelExt].map((e) => e.toLowerCase()));
 
 /** Root-relative id -> absolute path, only if it is strictly inside the media root. */
 function absFor(rel: string): string | null {

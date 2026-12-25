@@ -14,6 +14,7 @@ const MIME: Record<string, string> = {
   '.tif': 'image/tiff', '.tiff': 'image/tiff',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mkv': 'video/x-matroska', '.ogv': 'video/ogg',
+  '.glb': 'model/gltf-binary',
 };
 
 /** Streams the original file with HTTP Range support (needed for video seeking). */

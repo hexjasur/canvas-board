@@ -19,6 +19,7 @@ import SettingsDialog from './SettingsDialog';
 import { hueOf, layoutFlow, layoutFolders, layoutTab, unionRects } from '@/lib/layout';
 import { DEFAULT_STATE, type Camera, type MediaItem, type Persisted, type Rect } from '@/lib/types';
 import FolderGate from './FolderGate';
+import { setPostersPaused } from '@/lib/posters';
 import Gallery3D from './Gallery3D';
 import Lightbox from './Lightbox';
 import Minimap from './Minimap';
@@ -31,7 +32,7 @@ const LS_KEY = 'canvas-board:state:v1';
 const SIDEBAR_W = 240;
 const PAN_STEP = 80; // screen px per arrow-key press
 const RAIL_W = 28;
-type Kind = 'all' | 'image' | 'video';
+type Kind = 'all' | 'image' | 'video' | 'model';
 
 export default function Board() {
   const cam = useMemo(() => createCamera(), []);
@@ -523,6 +524,9 @@ export default function Board() {
   );
 
   /* ------------------------------------------------------------ lightbox */
+  // no background poster rendering while the viewer is open
+  useEffect(() => setPostersPaused(!!lbId), [lbId]);
+
   const lbList = activeItems;
   const lbIndex = lbId ? lbList.findIndex((i) => i.id === lbId) : -1;
 
@@ -612,9 +616,9 @@ export default function Board() {
         <div className="tools">
           <input ref={searchRef} className="search" placeholder="search  ( / )" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="seg">
-            {(['all', 'image', 'video'] as Kind[]).map((k) => (
+            {(['all', 'image', 'video', 'model'] as Kind[]).map((k) => (
               <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>
-                {k === 'all' ? 'All' : k === 'image' ? 'Img' : 'Vid'}
+                {k === 'all' ? 'All' : k === 'image' ? 'Img' : k === 'video' ? 'Vid' : 'GLB'}
               </button>
             ))}
           </div>

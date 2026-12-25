@@ -1,4 +1,4 @@
-export type MediaKind = 'image' | 'video';
+export type MediaKind = 'image' | 'video' | 'model';
 
 export type MediaItem = {
   /** posix path relative to the media root — unique id, also used in /api URLs */

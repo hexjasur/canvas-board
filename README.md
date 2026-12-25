@@ -5,7 +5,7 @@
 <h1 align="center">canvas-board</h1>
 
 <p align="center">
-  An infinite canvas for browsing every image and video in a project folder.<br>
+  An infinite canvas for browsing every image, video and 3D model in a project folder.<br>
   Pan, zoom, drag things around, sort them into tabs, or fly through them in 3D.
 </p>
 
@@ -23,12 +23,13 @@
 ## Features
 
 - **Infinite canvas.** Drag the background to pan (with inertia), wheel or pinch to zoom toward the cursor. Only tiles near the viewport are rendered and thumbnail size follows zoom, so thousands of files stay smooth.
+- **3D models.** `.glb` files sit on the board as still previews; opening one shows it live (orbit, zoom, first animation). Draco, Meshopt and KTX2 compression are supported.
 - **Folders become clusters.** Every folder is laid out as its own labelled group. `G` switches to *Flow*, one big newest-first stream. A folder tree and a minimap help you jump around.
 - **Move things.** Press and hold a tile and it lifts, then drag it anywhere. Edges auto-scroll, positions are saved. Shift-click or shift-drag selects several and moves them together.
 - **Tabs.** Drop a tile on a tab to add it, drop it on **+** to start a new tab. Double-click a tab to rename it.
 - **3D gallery.** Sphere, Helix, Wall and Cloud modes show the current tab or the whole board. Drag to look, wheel to fly, click to open.
-- **Viewer.** Double-click or Enter opens the original file with arrow-key browsing. Videos preview on hover.
-- **Search and filters.** Filter by name, folder, or images/videos. Hide folders from the sidebar.
+- **Viewer.** Double-click or Enter opens the original file with arrow-key browsing. Videos show a still and play on hover.
+- **Search and filters.** Filter by name, folder, or images/videos/models. Hide folders from the sidebar.
 - **Privacy blur.** `B` blurs all thumbnails; hovering a tile reveals it.
 - **Demo mode.** With no media on disk it fills itself with generated gradient templates, so a fresh clone never looks empty.
 
@@ -137,7 +138,7 @@ Everything server-side lives in [`board.config.ts`](board.config.ts):
 |---|---|
 | `root` | folder to scan (`MEDIA_ROOT` env overrides) |
 | `ignoreDirs` | directory names skipped everywhere (`node_modules`, `.git`, `cache`, `gui`, …) |
-| `imageExt`, `videoExt` | file types that appear on the board |
+| `imageExt`, `videoExt`, `modelExt` | file types that appear on the board |
 | `maxFiles` | safety cap for the scan |
 
 State (tabs, positions, camera, layout) is stored in `.canvas-board/state.json`, mirrored to `localStorage` as a fallback.

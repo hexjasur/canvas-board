@@ -22,6 +22,9 @@ const config = {
   imageExt: ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp', '.tif', '.tiff', '.svg'],
   videoExt: ['.mp4', '.webm', '.mov', '.m4v', '.mkv', '.ogv'],
 
+  /** 3D models. Only .glb: a .gltf points at separate files the app does not serve. */
+  modelExt: ['.glb'],
+
   /** Safety cap for the scan. */
   maxFiles: 20000,
 };

@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import type { CameraApi } from '@/lib/camera';
 import type { Cluster } from '@/lib/layout';
 import { TILE_W } from '@/lib/layout';
+import { usePoster } from '@/lib/posters';
 import { useCachedThumbSrc } from '@/lib/thumbCache';
 import type { MediaItem, Rect } from '@/lib/types';
 import { fileUrl, subscribeThumbs, thumbUrl, thumbVersion } from '@/lib/urls';
@@ -78,6 +79,9 @@ const TileView = memo(
     const { item, rect, active, hue } = t;
     const ref = useCallback((el: HTMLDivElement | null) => register(item.id, el), [register, item.id]);
     const isVideo = item.kind === 'video';
+    // a video decoder exists only for the tile under the pointer; the rest show a still
+    const [hover, setHover] = useState(false);
+    const poster = usePoster(item, isVideo && lod >= 2);
     return (
       <div
         ref={ref}
@@ -87,8 +91,8 @@ const TileView = memo(
       >
         <div
           className="card"
-          onMouseEnter={isVideo ? (e) => void e.currentTarget.querySelector('video')?.play().catch(() => {}) : undefined}
-          onMouseLeave={isVideo ? (e) => e.currentTarget.querySelector('video')?.pause() : undefined}
+          onMouseEnter={isVideo ? () => setHover(true) : undefined}
+          onMouseLeave={isVideo ? () => setHover(false) : undefined}
         >
           {lod > 0 && !isVideo && (
             <>
@@ -97,13 +101,15 @@ const TileView = memo(
               {lod >= 2 && <HiImg key={lod} item={item} w={lod >= 3 ? 1280 : 640} />}
             </>
           )}
-          {isVideo && lod > 0 && lod < 2 && (
+          {isVideo && lod > 0 && (
             <div className="vph">
               <span>▶</span>
             </div>
           )}
-          {isVideo && lod >= 2 && (
-            <video className="hi on" src={`${fileUrl(item)}#t=0.1`} muted loop playsInline preload="metadata" draggable={false} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {poster && <img className="hi on" src={poster} alt="" draggable={false} />}
+          {isVideo && hover && lod >= 2 && (
+            <video className="hi on" src={fileUrl(item)} autoPlay muted loop playsInline draggable={false} />
           )}
           {isVideo && <span className="badge">VIDEO</span>}
           <span className="cap">{item.name}</span>
@@ -325,7 +331,8 @@ export default function Viewport({ cam, tiles, clusters, selected, onSelect, onC
     const ghost = ghostRef.current;
     const first = byIdRef.current.get(g.dragIds[0])?.item;
     if (ghost && first) {
-      ghost.style.backgroundImage = first.kind === 'image' ? `url(${thumbUrl(first, 256)})` : 'none';
+      const preview = first.kind === 'image' ? thumbUrl(first, 256) : '';
+      ghost.style.backgroundImage = preview ? `url(${preview})` : 'none';
       ghost.dataset.count = g.dragIds.length > 1 ? String(g.dragIds.length) : '';
     }
     const vp = vpEl.current!;

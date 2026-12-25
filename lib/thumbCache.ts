@@ -49,7 +49,7 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function getCachedThumb(key: string): Promise<Blob | null> {
+export async function getCachedThumb(key: string): Promise<Blob | null> {
   const db = await openDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -107,7 +107,7 @@ function evictIfNeeded(db: IDBDatabase) {
   }
 }
 
-async function putCachedThumb(key: string, blob: Blob): Promise<void> {
+export async function putCachedThumb(key: string, blob: Blob): Promise<void> {
   const db = await openDb();
   if (!db) return;
   try {

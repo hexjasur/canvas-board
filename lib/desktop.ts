@@ -139,10 +139,10 @@ export async function startThumbsDesktop(ids: string[]): Promise<void> {
   await invoke('start_thumbs', { ids });
 }
 
-export async function onThumbsDesktop(cb: (pairs: [string, string][]) => void): Promise<() => void> {
+export async function onThumbsDesktop(cb: (batch: [string, string, string][]) => void): Promise<() => void> {
   if (!isDesktop()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
-  return listen<[string, string][]>('canvas-board://thumbs', (e) => cb(e.payload));
+  return listen<[string, string, string][]>('canvas-board://thumbs', (e) => cb(e.payload));
 }
 
 /** Running "files found so far" count while scan_media walks a large folder. */

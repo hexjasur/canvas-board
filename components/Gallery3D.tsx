@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { clamp } from '@/lib/layout';
 import { useCachedThumbSrc } from '@/lib/thumbCache';
 import { useSettings } from '@/lib/settings';
 import type { MediaItem } from '@/lib/types';
-import { thumbUrl } from '@/lib/urls';
+import { subscribeThumbs, thumbUrl, thumbVersion } from '@/lib/urls';
 
 /** On-screen flight pad for touch / mouse users: press and hold to move. */
 function Pad({ keys }: { keys: React.RefObject<Set<string>> }) {
@@ -38,6 +38,7 @@ function Pad({ keys }: { keys: React.RefObject<Set<string>> }) {
 }
 
 function Card3DImg({ item }: { item: MediaItem }) {
+  useSyncExternalStore(subscribeThumbs, thumbVersion, thumbVersion);
   const src = useCachedThumbSrc(thumbUrl(item, 256));
   // eslint-disable-next-line @next/next/no-img-element
   return src ? <img src={src} alt="" draggable={false} /> : <div className="vph" />;

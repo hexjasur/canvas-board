@@ -4,6 +4,7 @@ mod state;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -158,10 +159,14 @@ static THUMB_JOB: AtomicU64 = AtomicU64::new(0);
 const THUMB_WORKERS: usize = 4;
 const THUMB_BATCH: usize = 24;
 const THUMB_PX: u32 = 640;
+const THUMB_SMALL_PX: u32 = 256;
+/// A partial batch is sent after this long, so tiles do not wait for slow files.
+const THUMB_FLUSH: Duration = Duration::from_millis(300);
 
 /// Makes thumbnails for `ids` (image item ids) in the background, using a few
 /// worker threads, and emits `canvas-board://thumbs` with batches of
-/// [id, absolute thumbnail path]. Existing thumbnails are reused from the cache.
+/// [id, small path, large path]. Both paths are empty when no thumbnail can be
+/// made (the UI then shows the original). Existing thumbnails are reused.
 #[tauri::command]
 fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     let root = app.state::<Shared>().lock().unwrap().root.clone().ok_or("no folder open")?;
@@ -169,7 +174,7 @@ fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     let job = THUMB_JOB.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let next = AtomicUsize::new(0);
-        let pending: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+        let pending: Mutex<(Vec<(String, String, String)>, Instant)> = Mutex::new((Vec::new(), Instant::now()));
         let current = || THUMB_JOB.load(Ordering::SeqCst) == job;
         std::thread::scope(|scope| {
             for _ in 0..THUMB_WORKERS {
@@ -179,19 +184,27 @@ fn start_thumbs(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
                     }
                     let i = next.fetch_add(1, Ordering::SeqCst);
                     let Some(id) = ids.get(i) else { break };
-                    let Some(src) = media::resolve_safe(&root, id) else { continue };
-                    let Some(thumb) = media::thumb(&src, &cache, THUMB_PX) else { continue };
+                    // the small one is made from the large one: the original is decoded once
+                    let made = media::resolve_safe(&root, id).and_then(|src| {
+                        let large = media::thumb(&src, &cache, THUMB_PX)?;
+                        let small = media::thumb(&large, &cache, THUMB_SMALL_PX)?;
+                        Some((small.display().to_string(), large.display().to_string()))
+                    });
+                    let (small, large) = made.unwrap_or_default();
                     let mut batch = pending.lock().unwrap();
-                    batch.push((id.clone(), thumb.display().to_string()));
-                    if batch.len() >= THUMB_BATCH {
-                        let out = std::mem::take(&mut *batch);
+                    batch.0.push((id.clone(), small, large));
+                    if batch.0.len() >= THUMB_BATCH || batch.1.elapsed() >= THUMB_FLUSH {
+                        let out = std::mem::take(&mut batch.0);
+                        batch.1 = Instant::now();
                         drop(batch);
-                        let _ = app.emit("canvas-board://thumbs", out);
+                        if current() {
+                            let _ = app.emit("canvas-board://thumbs", out);
+                        }
                     }
                 });
             }
         });
-        let rest = std::mem::take(&mut *pending.lock().unwrap());
+        let rest = std::mem::take(&mut pending.lock().unwrap().0);
         if current() && !rest.is_empty() {
             let _ = app.emit("canvas-board://thumbs", rest);
         }

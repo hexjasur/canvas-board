@@ -1,0 +1,30 @@
+[package]
+name = "canvas-board-native"
+version = "0.1.0"
+description = "Canvas Board, drawn natively on the GPU (no webview)"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui-wgpu = "0.38.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+imagesize = "0.13"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+fast_image_resize = "6.2"
+rfd = "0.18"
+trash = "5"
+dirs = "6"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -31,13 +31,21 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # desktop Windows has this built in; the server edition used here does not
       - run: Install-WindowsFeature Server-Media-Foundation
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             native/target
           key: native-test-${{ hashFiles('native/Cargo.lock') }}
       - run: cargo test -- --test-threads=1
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   package:
     runs-on: windows-latest
@@ -45,13 +53,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             native/target
           key: native-release-${{ hashFiles('native/Cargo.lock') }}
       - run: cargo build --release
+      - uses: actions/cache/save@v4
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Installer and portable zip
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value

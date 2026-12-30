@@ -131,6 +131,8 @@ pub struct App {
     help: bool,
     stats: bool,
     loaded: bool,
+    /// print how long the thumbnails took (--stats)
+    announce: bool,
     viewer: Option<Viewer>,
     slideshow: bool,
     ask: Option<Ask>,
@@ -219,6 +221,7 @@ impl App {
             help: false,
             stats,
             loaded: false,
+            announce: false,
             viewer: None,
             slideshow: false,
             ask: None,
@@ -288,6 +291,7 @@ impl App {
         self.scan = Some(Scanning { result, found: found.clone(), quiet });
         if !quiet {
             self.started = Instant::now();
+            self.announce = self.stats;
         }
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -514,9 +518,9 @@ impl App {
         self.board.cameras.insert(key.clone(), self.cam);
         change(&mut self.board);
         self.save_soon();
-        self.selected.clear();
         self.relayout();
         if self.key() != key {
+            self.selected.clear();
             let saved = self.board.cameras.get(&self.key()).copied();
             if let Some(c) = saved.or_else(|| self.bounds().map(|b| view::fit(b, screen))) {
                 self.fly_to(c);
@@ -626,7 +630,7 @@ impl App {
         }
         if !self.loaded && !self.items.is_empty() && (0..self.items.len()).all(|i| self.failed[i] || self.sigs[i].is_some()) {
             self.loaded = true;
-            if self.stats {
+            if std::mem::take(&mut self.announce) {
                 println!("all thumbnails: {:.2} s after opening, {} failed", self.started.elapsed().as_secs_f32(), self.failed.iter().filter(|f| **f).count());
             }
             // these two depend on what the pictures look like
@@ -1523,7 +1527,7 @@ impl App {
                 "{:.0} fps · {cpu:.2} ms cpu · {} tiles drawn · {ready}/{} loaded · {} MB vram",
                 (n - 1) as f32 / span, self.shown, self.items.len(), self.gpu.memory() >> 20
             );
-            chip(ui, full.center_top() + egui::vec2(0.0, 58.0), Align2::CENTER_TOP, &text, ACC);
+            chip(ui, full.right_top() + egui::vec2(-12.0, 58.0), Align2::RIGHT_TOP, &text, ACC);
         }
         if self.help {
             const KEYS: &[(&str, &str)] = &[

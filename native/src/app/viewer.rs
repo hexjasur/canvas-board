@@ -348,6 +348,6 @@ fn slider(ui: &mut egui::Ui, id: &str, area: Rect, value: f32) -> Option<f32> {
     ui.painter().rect_filled(track, 2.0, Color32::from_gray(70));
     ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(x, track.max.y)), 2.0, ACC);
     ui.painter().circle_filled(pos2(x, track.center().y), if r.hovered() || r.dragged() { 6.5 } else { 4.5 }, TEXT);
-    let p = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on())?;
+    let p = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on() || r.clicked())?;
     Some(((p.x - track.min.x) / track.width()).clamp(0.0, 1.0))
 }

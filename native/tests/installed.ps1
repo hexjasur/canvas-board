@@ -9,6 +9,23 @@ function Wait-For($what, $test) {
 }
 function Said($text) { (Get-Content out.txt -Raw -ErrorAction SilentlyContinue) -like "*$text*" }
 
+# The GPU is emulated here, so the first seconds are busy; after that nothing should be.
+function Wait-Idle($what) {
+    $seen = foreach ($i in 1..12) {
+        $app.Refresh(); $before = $app.TotalProcessorTime.TotalSeconds
+        Start-Sleep 3
+        $app.Refresh(); $used = [math]::Round($app.TotalProcessorTime.TotalSeconds - $before, 2)
+        $used
+        if ($used -lt 0.2) { break }
+    }
+    "CPU seconds in each 3 s, ${what}: $($seen -join ', ')"
+    if ($app.HasExited -or $seen[-1] -ge 0.2) {
+        Get-Content out.txt, err.txt
+        $app.Threads | Sort-Object { $_.TotalProcessorTime } -Descending | Select-Object -First 8 Id, TotalProcessorTime, ThreadState, WaitReason | Format-Table | Out-String
+        throw "FAILED: idle while $what"
+    }
+}
+
 $setup = (Get-Item dist\*-setup.exe).FullName
 $dir = "$env:LOCALAPPDATA\Programs\Canvas Board"
 $exe = "$dir\canvas-board-native.exe"
@@ -22,12 +39,10 @@ $pictures = (Resolve-Path ..\docs).Path
 $app = Start-Process $exe -ArgumentList "`"$pictures`"", '--stats' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
 Wait-For 'thumbnails are made' { Said 'all thumbnails' }
 Wait-For 'the window is there' { $app.Refresh(); $app.MainWindowHandle -ne 0 }
+Wait-Idle 'on screen'
 [void]$app.CloseMainWindow()
 Wait-For 'closing the window hides it' { Said 'tray: hidden' }
-$app.Refresh(); $before = $app.TotalProcessorTime.TotalSeconds
-Start-Sleep 5
-$app.Refresh(); $used = $app.TotalProcessorTime.TotalSeconds - $before
-Check "it keeps running in the tray ($([math]::Round($used, 2)) s of CPU in 5 s)" (-not $app.HasExited -and $used -lt 1)
+Wait-Idle 'in the tray'
 
 $second = Start-Process $exe -ArgumentList "`"$((Resolve-Path ..\native\tests).Path)`"" -PassThru
 Check 'a second start ends at once' $second.WaitForExit(10000)

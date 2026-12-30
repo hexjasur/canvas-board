@@ -75,6 +75,25 @@ npm run desktop:build
 
 The desktop app is a static build (`npm run build:desktop`) served by Tauri. It has no Node server; scanning, thumbnails and saved layouts run in Rust.
 
+## Native app (Rust, Windows)
+
+[`native/`](native/README.md) holds a second desktop app that draws the board directly on the GPU, with no webview. It has the same canvas, tabs and 3D gallery, and adds:
+
+- **Undo** (`Ctrl+Z`) for everything, including files that were renamed, moved or sent to the trash; `R` puts moved tiles back in place.
+- **Video playback** in the window, with sound, seeking and speed, through the codecs Windows already has.
+- **Timeline** and **Colors** boards, **Find similar** and **Find copies**, slideshow.
+- **Rename and move files** from the board; the folder is watched, so changes show up on their own.
+- **Tray icon**, and two ways to get it: an installer (`setup.exe`) or a portable `.zip`.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/native-board.webp" alt="The native app showing folder clusters"><br><sub><b>Native board</b></sub></td>
+    <td width="50%"><img src="docs/native-menu.webp" alt="Right-click menu of a tile"><br><sub><b>Right-click</b> — everything that can be done with a tile.</sub></td>
+  </tr>
+</table>
+
+Native releases are tagged `native-v…` on the [releases page](https://github.com/hexjasur/canvas-board/releases).
+
 ## Quick start
 
 ```bash

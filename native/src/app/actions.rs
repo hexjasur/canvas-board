@@ -372,7 +372,7 @@ impl App {
                 .map(|mut g| {
                     // the best one first
                     g.sort_by_key(|&i| std::cmp::Reverse((self.items[i].w as u64 * self.items[i].h as u64, self.items[i].size)));
-                    (format!("{} copies", g.len()), ids(g))
+                    (self.items[g[0]].name.clone(), ids(g))
                 })
                 .collect();
         };

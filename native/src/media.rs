@@ -16,7 +16,7 @@ const IGNORE: &[&str] = &["node_modules", ".git", "__pycache__", "canvas-board"]
 pub const MAX_FILES: usize = 100_000;
 
 /// Transparent images are flattened onto this, since JPEG thumbnails have no alpha.
-const MATTE: [u8; 3] = [38, 38, 44];
+pub const MATTE: [u8; 3] = [38, 38, 44];
 
 #[derive(Clone, Debug)]
 pub struct Item {

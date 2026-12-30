@@ -6,6 +6,7 @@ mod layout;
 mod loader;
 mod media;
 mod store;
+mod video;
 mod view;
 
 use eframe::egui;

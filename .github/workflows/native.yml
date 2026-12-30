@@ -2,11 +2,11 @@ name: Native app (Windows)
 
 # Tests native/, builds it, and packs the two files people download: an installer
 # and a portable .zip. They are kept as artifacts of the run. Pushing a tag like
-# native-v0.2.0 also publishes them as a GitHub Release.
+# v2.0.0 also publishes them as a GitHub Release (v1.* tags are the Tauri app).
 on:
   push:
-    branches: ['claude/rust-native']
-    tags: ['native-v*']
+    branches: [master]
+    tags: ['v[2-9].*']
     paths: ['native/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
@@ -71,17 +71,17 @@ jobs:
       - name: Installer and portable zip
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("$env:GITHUB_REF" -like 'refs/tags/*' -and "$env:GITHUB_REF" -ne "refs/tags/native-v$version") {
+          if ("$env:GITHUB_REF" -like 'refs/tags/*' -and "$env:GITHUB_REF" -ne "refs/tags/v$version") {
             throw "The tag does not match version $version in native/Cargo.toml"
           }
           "VERSION=$version" >> $env:GITHUB_ENV
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
           New-Item -ItemType Directory dist, portable | Out-Null
-          & $nsis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" "-DEXE=target\release\canvas-board-native.exe" "-DOUT=dist\canvas-board-native_${version}_x64-setup.exe" installer.nsi
+          & $nsis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" "-DEXE=target\release\canvas-board-native.exe" "-DOUT=dist\canvas-board_${version}_x64-setup.exe" installer.nsi
           if ($LASTEXITCODE) { throw 'makensis failed' }
           Copy-Item target\release\canvas-board-native.exe 'portable\Canvas Board.exe'
-          Compress-Archive portable\* "dist\canvas-board-native_${version}_x64-portable.zip"
+          Compress-Archive portable\* "dist\canvas-board_${version}_x64-portable.zip"
           Get-ChildItem dist | Format-Table Name, Length
       - name: Install, run, hide to the tray, uninstall
         run: ./tests/installed.ps1
@@ -92,7 +92,7 @@ jobs:
 
   release:
     needs: [test, package]
-    if: startsWith(github.ref, 'refs/tags/native-v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,11 +101,13 @@ jobs:
         shell: bash
         working-directory: .
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: canvas-board-native
           path: dist
-      # --latest=false matters: the Tauri app looks for its updates in the latest release
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --latest=false --title "Canvas Board native ${GITHUB_REF_NAME#native-v}" --notes "**setup.exe** installs the app. **portable.zip** runs without installing."
+      # --latest=false matters: v1 looks for latest.json in the latest release at every
+      # start and shows an error when it is not there
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --latest=false --verify-tag --title "Canvas Board $GITHUB_REF_NAME" --notes-file native/RELEASE_NOTES.md
         env:
           GH_TOKEN: ${{ github.token }}

@@ -6,11 +6,14 @@
 
 <p align="center">
   An infinite canvas for browsing every image and video in a project folder.<br>
-  Pan, zoom, drag things around, sort them into tabs, or fly through them in 3D.
+  Pan, zoom, drag things around, sort them into tabs, or fly through them in 3D.<br>
+  A Windows app written in Rust, and a web app you can host yourself.
 </p>
 
 <p align="center">
   <a href="https://github.com/hexjasur/canvas-board/actions/workflows/ci.yml"><img src="https://github.com/hexjasur/canvas-board/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/hexjasur/canvas-board/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/Windows-v2.0.0-d2ff37" alt="Version 2.0.0 for Windows"></a>
+  <img src="https://img.shields.io/badge/Rust-wgpu-b7410e?logo=rust&logoColor=white" alt="Rust, wgpu">
   <img src="https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs" alt="Next.js 16">
   <img src="https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white" alt="React 19">
   <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white" alt="TypeScript">
@@ -48,54 +51,56 @@
 </table>
 
 
-## Desktop app
+## Desktop app v2 (Windows)
 
-canvas-board also ships as a native desktop app (Windows, macOS, Linux) built with [Tauri](https://tauri.app). It bundles the same Next.js app as a small background server, so it works exactly like the web version — same canvas, tabs, 3D — plus:
+Version 2 is written from scratch in Rust and draws the board directly on the GPU, with no browser inside. It has the same canvas, tabs and 3D gallery, and adds:
 
-- **Pick a folder on launch.** First run shows a folder picker; the board underneath is already live in demo mode while you choose.
-- **Recent folders**, remembered across launches, one click to reopen.
-- **Drag a folder straight onto the window** to open it — no dialog needed.
-- **System tray**: closing the window keeps the app running in the tray; the tray menu can show the window, check for updates, or quit.
-- **Auto-update**: checks a few seconds after launch and via the tray menu; downloads, verifies the signature, and offers a one-click restart to install.
-
-Download the installer for your OS from the [latest release](https://github.com/hexjasur/canvas-board/releases/latest). Windows (`.exe`), macOS (`.dmg`, Apple Silicon) and Linux (`.deb`) are published. Auto-update works on Windows and macOS; on Linux, update by installing the newer `.deb`.
-
-### Desktop development
-
-```bash
-npm install
-npm run desktop:dev     # runs the Next dev server + opens the Tauri window
-```
-
-`npm run desktop:build` produces a local installer the same way CI does:
-
-```bash
-npm run desktop:build
-```
-
-The desktop app is a static build (`npm run build:desktop`) served by Tauri. It has no Node server; scanning, thumbnails and saved layouts run in Rust.
-
-## Native app (Rust, Windows)
-
-[`native/`](native/README.md) holds a second desktop app that draws the board directly on the GPU, with no webview. It has the same canvas, tabs and 3D gallery, and adds:
-
-- **Undo** (`Ctrl+Z`) for everything, including files that were renamed, moved or sent to the trash; `R` puts moved tiles back in place.
-- **Video playback** in the window, with sound, seeking and speed, through the codecs Windows already has.
 - **Full viewer**: arrows and swiping, a row of thumbnails, zoom, turning and mirroring, camera details, slideshow, moving GIFs.
+- **Video playback** in the window, with sound, seeking and speed, through the codecs Windows already has.
+- **Undo** (`Ctrl+Z`) for everything, including files that were renamed, moved or sent to the trash; `R` puts moved tiles back in place.
 - **Timeline** and **Colors** boards, **Find similar** and **Find copies**.
 - **Rename and move files** from the board; the folder is watched, so changes show up on their own.
-- **Tray icon**, and two ways to get it: an installer (`setup.exe`) or a portable `.zip`.
+- **Tray icon**: closing the window keeps the app ready in the tray.
+
+**Download** from the [v2.0.0 release](https://github.com/hexjasur/canvas-board/releases/tag/v2.0.0):
+
+| File | |
+|---|---|
+| [`canvas-board_2.0.0_x64-setup.exe`](https://github.com/hexjasur/canvas-board/releases/download/v2.0.0/canvas-board_2.0.0_x64-setup.exe) | installs for the current user, no administrator rights needed |
+| [`canvas-board_2.0.0_x64-portable.zip`](https://github.com/hexjasur/canvas-board/releases/download/v2.0.0/canvas-board_2.0.0_x64-portable.zip) | unpack and run |
+
+The files are not code-signed, so SmartScreen may ask the first time: *More info → Run anyway*.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/native-board.webp" alt="The native app showing folder clusters"><br><sub><b>Native board</b></sub></td>
+    <td width="50%"><img src="docs/native-board.webp" alt="Version 2 showing folder clusters"><br><sub><b>The board</b></sub></td>
+    <td width="50%"><img src="docs/native-viewer.webp" alt="The viewer with a row of thumbnails"><br><sub><b>The viewer</b> — thumbnails, zoom, turning, slideshow.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/native-menu.webp" alt="Right-click menu of a tile"><br><sub><b>Right-click</b> — everything that can be done with a tile.</sub></td>
+    <td width="50%"></td>
   </tr>
 </table>
 
-Native releases are tagged `native-v…` on the [releases page](https://github.com/hexjasur/canvas-board/releases).
+The source is in [`native/`](native/README.md), with the full feature list, supported formats and build steps.
 
-## Quick start
+**Coming from v1?** Version 2 installs next to it and takes over the tabs of a folder the first time you open it there. Tile positions are not taken over. v1 does not update itself to v2; once you are happy with v2, uninstall v1 from Windows settings.
+
+## Desktop app v1 (macOS, Linux, Windows)
+
+Version 1 is built with [Tauri](https://tauri.app) around the web app below. It remains the version for macOS and Linux: [v1.2.0](https://github.com/hexjasur/canvas-board/releases/tag/v1.2.0) has a `.dmg` (Apple Silicon), a `.deb` and a Windows installer. It opens a folder from a picker or by dropping it onto the window, remembers recent folders, lives in the tray, and updates itself on Windows and macOS.
+
+```bash
+npm install
+npm run desktop:dev     # Next dev server + the Tauri window
+npm run desktop:build   # a local installer, the same way CI does it
+```
+
+It is a static build (`npm run build:desktop`) served by Tauri. It has no Node server; scanning, thumbnails and saved layouts run in Rust.
+
+## Web app
+
+### Quick start
 
 ```bash
 npm install
@@ -131,6 +136,8 @@ docker run -p 3000:3000 -v "$PWD/media:/app/media" canvas-board
 The image scans `/app/media`. Container filesystems are ephemeral, so mount a volume if you want tabs and positions (`.canvas-board/state.json`) to survive restarts. A health check is served at `/api/health`.
 
 ## Keyboard and mouse
+
+In the web app and v1. Version 2 uses the same keys and adds more; press `?` there for the list.
 
 | Input | Action |
 |---|---|
@@ -172,7 +179,9 @@ The camera is a plain object that writes `transform` straight to the DOM, so pan
 
 ## Releasing
 
-Pushing a tag like `v1.0.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds signed installers for Windows, macOS (Apple Silicon) and Linux and publishes them to a GitHub Release, along with a `latest.json` manifest the desktop app's auto-updater reads.
+**v2, the Rust app.** Raise `version` in `native/Cargo.toml`, update `native/RELEASE_NOTES.md`, and push the tag `v<version>`. [`native.yml`](.github/workflows/native.yml) tests on Windows, installs and starts the result, and publishes the installer and the portable zip. These releases are not marked *latest* on purpose: v1 looks for its updates in the latest release and would report an error at every start.
+
+**v1, the Tauri app.** Tags `v1.*` run [`release.yml`](.github/workflows/release.yml), which builds signed installers for Windows, macOS (Apple Silicon) and Linux, along with the `latest.json` its updater reads. Raising the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` on `master` creates the tag; keep that version at `1.x`.
 
 This needs two repository secrets (**Settings → Secrets and variables → Actions**), generated once with `npx tauri signer generate`:
 

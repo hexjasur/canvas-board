@@ -1,4 +1,4 @@
-name: Release desktop app
+name: Release desktop app (v1, Tauri)
 
 # Builds the Tauri desktop app for Windows, macOS (Apple Silicon) and Linux,
 # publishes a GitHub Release with installers for each, and signs updater
@@ -6,7 +6,8 @@ name: Release desktop app
 # src-tauri/tauri.conf.json (plugins.updater.endpoints).
 on:
   push:
-    tags: ['v*.*.*']
+    # v2 and later are the Rust app in native/, released by native.yml
+    tags: ['v1.*.*']
   # called by release-on-version.yml after it creates the tag for a new version
   workflow_call:
     inputs:

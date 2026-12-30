@@ -1,7 +1,7 @@
-# canvas-board native
+# Canvas Board 2
 
 The board drawn directly on the GPU (Rust, wgpu, egui), with no webview and no Node.
-It lives next to the Tauri app and does not change it.
+Version 1, the Tauri app, lives in `src-tauri/` and is not changed by this one.
 
 ![Folders laid out as clusters](../docs/native-board.webp)
 
@@ -23,7 +23,7 @@ Right-click a tile or the background for all of this. `?` lists the shortcuts, o
 
 ## Download (Windows)
 
-Each native release has two files:
+Each [release](https://github.com/hexjasur/canvas-board/releases/tag/v2.0.0) has two files:
 
 | File | |
 |---|---|
@@ -52,8 +52,8 @@ cargo build --release --target x86_64-pc-windows-gnu   # Windows .exe from Linux
 Linux and macOS builds have no tray icon and open videos in another program; previews of videos there need `ffmpeg` on the `PATH`.
 
 [`native.yml`](../.github/workflows/native.yml) tests on Windows, including real playback, then installs the setup, checks the tray and uninstalls.
-To release, raise `version` in `Cargo.toml` and push a tag `native-v<version>`; the workflow publishes both files.
-The release is never marked as *latest*, because the Tauri app looks for its own updates there.
+To release, raise `version` in `Cargo.toml` and push a tag `v<version>`; the workflow publishes both files with the text of `RELEASE_NOTES.md`.
+The release is never marked as *latest*, because v1 looks for its own updates there and shows an error at every start when it finds none.
 
 | File | What it does |
 |---|---|
@@ -69,6 +69,6 @@ The release is never marked as *latest*, because the Tauri app looks for its own
 | `app.rs`, `app/` | window and input; menus and undo in `actions.rs`, viewer in `viewer.rs` and `pictures.rs` |
 | `installer.nsi` | the Windows setup |
 
-Tabs made in the Tauri app are picked up the first time a folder is opened; after that the two keep separate files.
+Tabs made in v1 are picked up the first time a folder is opened; after that the two keep separate files.
 
 Not here yet: auto-update, demo mode.

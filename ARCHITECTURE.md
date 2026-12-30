@@ -1,5 +1,7 @@
 # Architecture (for whoever extends this next)
 
+This describes the web app, which v1 of the desktop app (`src-tauri/`) wraps. Version 2 is a separate program in Rust; its files are listed in [`native/README.md`](native/README.md).
+
 **Server** (`app/api/*`, `lib/scan.ts`, `board.config.ts`)
 - `GET /api/media` — recursive scan → `MediaItem[]` (id = posix path relative to root, natural size via sharp, cached in `.canvas-board/dims.json`).
 - `GET /api/file?p=` — original file, HTTP Range (video seek), path-traversal guarded by `resolveSafe`.

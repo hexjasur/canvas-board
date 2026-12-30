@@ -1,5 +1,5 @@
 ; Installer for one user, no administrator rights needed.
-; makensis -DVERSION=0.2.0 -DEXE=target\release\canvas-board-native.exe -DOUT=setup.exe installer.nsi
+; makensis -DVERSION=2.0.0 -DEXE=target\release\canvas-board-native.exe -DOUT=setup.exe installer.nsi
 ; Silent: setup.exe /S
 
 Unicode true
@@ -60,7 +60,7 @@ Section "${NAME}"
   File "/oname=${FILE}" "${EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${FILE}"
-  WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME} (native)"
+  WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\${FILE}"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"

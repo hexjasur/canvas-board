@@ -1,10 +1,1 @@
-node_modules
-.next
-.canvas-board
-next-env.d.ts
-*.tsbuildinfo
-
-# Desktop (Tauri) build artifacts — rebuilt by npm run build:standalone / CI
-.next-standalone/
-.node-sidecar-*/
-/out/
+/target

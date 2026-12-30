@@ -1,0 +1,55 @@
+[package]
+name = "canvas-board"
+version = "2.0.0"
+description = "An infinite canvas for browsing every image and video in a folder"
+repository = "https://github.com/hexjasur/canvas-board"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "clipboard", "x11", "wayland"] }
+egui-wgpu = "0.38.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+imagesize = "0.13"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+fast_image_resize = "6.2"
+rfd = "0.18"
+trash = "5"
+dirs = "6"
+notify = "9.0.1"
+resvg = "0.51"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+tray-icon = "0.29"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

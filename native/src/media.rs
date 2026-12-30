@@ -10,7 +10,7 @@ use fast_image_resize as fir;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use walkdir::WalkDir;
 
-pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "tif", "tiff", "svg"];
+pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "tif", "tiff", "svg", "heic", "heif"];
 pub const VIDEO_EXT: &[&str] = &["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
 const IGNORE: &[&str] = &["node_modules", ".git", "__pycache__", "canvas-board"];
 pub const MAX_FILES: usize = 100_000;
@@ -27,10 +27,14 @@ pub struct Item {
     pub folder: String,
     pub path: PathBuf,
     pub video: bool,
+    /// length of a video in seconds, 0 = unknown
+    pub secs: f32,
     /// size as displayed, i.e. after EXIF rotation (0 = unknown)
     pub w: u32,
     pub h: u32,
     pub mtime: u64,
+    /// when a photo was taken (from EXIF), else when the file was changed; ms since 1970
+    pub when: u64,
     pub size: u64,
 }
 
@@ -82,8 +86,10 @@ pub fn scan(root: &Path, found: &AtomicUsize) -> Scan {
             folder: folder.to_string(),
             path: path.to_path_buf(),
             video,
-            w: if video { 1280 } else { 0 },
-            h: if video { 720 } else { 0 },
+            secs: 0.0,
+            w: 0,
+            h: 0,
+            when: 0,
             mtime: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
             size: meta.len(),
             id,
@@ -97,8 +103,8 @@ pub fn scan(root: &Path, found: &AtomicUsize) -> Scan {
     std::thread::scope(|s| {
         for part in items.chunks_mut(chunk) {
             s.spawn(move || {
-                for it in part.iter_mut().filter(|i| !i.video) {
-                    (it.w, it.h) = display_size(&it.path);
+                for it in part {
+                    read_header(it);
                 }
             });
         }
@@ -107,54 +113,126 @@ pub fn scan(root: &Path, found: &AtomicUsize) -> Scan {
     Scan { items, unreadable, truncated }
 }
 
-/// Pixel size from the header, with width and height swapped for photos stored sideways.
-fn display_size(path: &Path) -> (u32, u32) {
+/// Fills in size, length and date from the start of the file.
+fn read_header(it: &mut Item) {
+    it.when = it.mtime;
+    if it.video {
+        let v = crate::video::probe(&it.path).unwrap_or(crate::video::Info { w: 1280, h: 720, secs: 0.0 });
+        (it.w, it.h, it.secs) = (v.w, v.h, v.secs);
+        return;
+    }
+    if is_svg(&it.path) {
+        if let Some(t) = svg(&it.path) {
+            (it.w, it.h) = (t.size().width().ceil() as u32, t.size().height().ceil() as u32);
+        }
+        return;
+    }
     let mut head = Vec::with_capacity(64 * 1024);
-    if let Ok(f) = fs::File::open(path) {
+    if let Ok(f) = fs::File::open(&it.path) {
         let _ = f.take(64 * 1024).read_to_end(&mut head);
     }
-    let size = imagesize::blob_size(&head).or_else(|_| imagesize::size(path));
-    let (w, h) = size.map_or((0, 0), |s| (s.width as u32, s.height as u32));
-    if exif_orientation(&head) >= 5 { (h, w) } else { (w, h) }
+    let size = imagesize::blob_size(&head).or_else(|_| imagesize::size(&it.path));
+    (it.w, it.h) = size.map_or((0, 0), |s| (s.width as u32, s.height as u32));
+    let exif = exif(&head).unwrap_or_default();
+    if exif.orientation >= 5 {
+        // stored sideways
+        (it.w, it.h) = (it.h, it.w);
+    }
+    if let Some(t) = exif.taken {
+        it.when = t;
+    }
 }
 
-/// EXIF orientation (1..=8) of a JPEG, given the start of the file. 1 when absent.
-fn exif_orientation(b: &[u8]) -> u16 {
-    fn find(b: &[u8]) -> Option<u16> {
-        if b.get(..2)? != [0xff, 0xd8] {
+#[derive(Default, Debug)]
+struct Exif {
+    orientation: u32,
+    taken: Option<u64>,
+}
+
+/// Orientation (1..=8) and date of a JPEG, given the start of the file.
+fn exif(b: &[u8]) -> Option<Exif> {
+    if b.get(..2)? != [0xff, 0xd8] {
+        return None;
+    }
+    let mut i = 2;
+    let t = loop {
+        let m = b.get(i..i + 4)?;
+        if m[0] != 0xff || m[1] == 0xda {
             return None;
         }
-        let mut i = 2;
-        loop {
-            let m = b.get(i..i + 4)?;
-            if m[0] != 0xff || m[1] == 0xda {
-                return None;
-            }
-            let len = u16::from_be_bytes([m[2], m[3]]) as usize;
-            let seg = b.get(i + 4..(i + 2 + len).min(b.len()))?;
-            if m[1] == 0xe1 && seg.starts_with(b"Exif\0\0") {
-                let t = &seg[6..];
-                let le = t.get(..2)? == b"II";
-                let u16_at = |o: usize| t.get(o..o + 2).map(|x| if le { u16::from_le_bytes([x[0], x[1]]) } else { u16::from_be_bytes([x[0], x[1]]) });
-                let u32_at = |o: usize| {
-                    t.get(o..o + 4).map(|x| {
-                        let a = [x[0], x[1], x[2], x[3]];
-                        if le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) }
-                    })
-                };
-                let ifd = u32_at(4)? as usize;
-                for k in 0..u16_at(ifd)? as usize {
-                    let e = ifd + 2 + k * 12;
-                    if u16_at(e)? == 0x0112 {
-                        return u16_at(e + 8).filter(|v| (1..=8).contains(v));
-                    }
-                }
-                return None;
-            }
-            i += 2 + len;
+        let len = u16::from_be_bytes([m[2], m[3]]) as usize;
+        let seg = b.get(i + 4..(i + 2 + len).min(b.len()))?;
+        if m[1] == 0xe1 && seg.starts_with(b"Exif\0\0") {
+            break &seg[6..];
         }
+        i += 2 + len;
+    };
+    let little = t.get(..2)? == b"II";
+    let int = |at: usize, n: usize| {
+        let x = t.get(at..at + n)?;
+        let add = |v: u32, b: &u8| v << 8 | *b as u32;
+        Some(if little { x.iter().rev().fold(0, add) } else { x.iter().fold(0, add) })
+    };
+    // offset of the value field of a tag
+    let tag = |ifd: usize, id: u32| (0..int(ifd, 2)? as usize).map(|k| ifd + 2 + k * 12).find(|&e| int(e, 2) == Some(id)).map(|e| e + 8);
+    let main = int(4, 4)? as usize;
+    let date = || {
+        let sub = int(tag(main, 0x8769)?, 4)? as usize;
+        let at = int(tag(sub, 0x9003)?, 4)? as usize;
+        date_ms(std::str::from_utf8(t.get(at..at + 19)?).ok()?)
+    };
+    Some(Exif { orientation: tag(main, 0x0112).and_then(|e| int(e, 2)).unwrap_or(1), taken: date() })
+}
+
+/// "2024:07:19 18:30:00" to milliseconds since 1970.
+fn date_ms(s: &str) -> Option<u64> {
+    let n: Vec<i64> = s.split([':', ' ']).map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let [y, m, d, h, min, sec] = n[..] else { return None };
+    if !(1971..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
     }
-    find(b).unwrap_or(1)
+    // days since 1970, counting years from March so that leap days come last
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y / 400, y % 400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(((days * 24 + h) * 60 + min) * 60 + sec).ok().map(|s| s * 1000)
+}
+
+/// Year and month (1..=12) of a time in milliseconds since 1970.
+pub fn year_month(ms: u64) -> (i64, u32) {
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mp = (5 * (doe - (365 * yoe + yoe / 4 - yoe / 100)) + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + (m <= 2) as i64, m as u32)
+}
+
+fn is_svg(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+}
+
+fn svg(path: &Path) -> Option<resvg::usvg::Tree> {
+    use resvg::usvg::{FontdbResolver, Options, Resolvers, Tree};
+    static FONTS: std::sync::LazyLock<FontdbResolver> = std::sync::LazyLock::new(FontdbResolver::system);
+    let resolvers = Resolvers { font: &*FONTS, ..Default::default() };
+    Tree::from_data(&fs::read(path).ok()?, &Options::default(), &resolvers).ok()
+}
+
+/// Draws an SVG so that its longest side is `side` pixels.
+fn draw_svg(path: &Path, side: f32) -> Option<DynamicImage> {
+    let tree = svg(path)?;
+    let size = tree.size();
+    let k = side / size.width().max(size.height());
+    let (w, h) = ((size.width() * k).ceil() as u32, (size.height() * k).ceil() as u32);
+    let mut map = resvg::tiny_skia::Pixmap::new(w.max(1), h.max(1))?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut map.as_mut());
+    let px = map.pixels().iter().flat_map(|p| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    });
+    image::RgbaImage::from_raw(map.width(), map.height(), px.collect()).map(DynamicImage::ImageRgba8)
 }
 
 /// Sort key that compares digit runs numerically ("img2" < "img10").
@@ -190,6 +268,13 @@ pub struct Rgba {
 
 /// Decodes a file upright (EXIF applied), without any limit on size.
 pub fn decode(path: &Path) -> Option<DynamicImage> {
+    if is_svg(path) {
+        return draw_svg(path, 2048.0);
+    }
+    decode_pixels(path).or_else(|| crate::video::system_thumb(path, 1600))
+}
+
+fn decode_pixels(path: &Path) -> Option<DynamicImage> {
     let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     reader.no_limits();
     let mut dec = reader.into_decoder().ok()?;
@@ -231,7 +316,7 @@ pub fn shrink(img: &DynamicImage, max: u32) -> Option<DynamicImage> {
     }
 }
 
-fn flatten(img: DynamicImage) -> image::RgbImage {
+pub fn flatten(img: DynamicImage) -> image::RgbImage {
     if !img.color().has_alpha() {
         return img.into_rgb8();
     }
@@ -250,7 +335,8 @@ pub fn thumb(item: &Item, cache: &Path, max: u32) -> Option<DynamicImage> {
     if let Ok(img) = image::open(&file) {
         return Some(img);
     }
-    let small = flatten(shrink(&decode(&item.path)?, max)?);
+    let full = if item.video { crate::video::poster(&item.path)? } else { decode(&item.path)? };
+    let small = flatten(shrink(&full, max)?);
     // write under a temporary name so a crash never leaves half a thumbnail behind
     let tmp = file.with_extension(format!("{}.part", std::process::id()));
     let mut buf = Vec::new();
@@ -301,6 +387,27 @@ mod tests {
         let (top, bottom) = (t.get_pixel(10, 4).0, t.get_pixel(10, 36).0);
         assert!(top[2] > 200 && top[0] < 60, "{top:?}");
         assert!(bottom[0] > 200 && bottom[2] < 60, "{bottom:?}");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn dates_survive_the_round_trip() {
+        for (text, want) in [("2024:02:29 23:59:59", (2024, 2)), ("1999:12:31 00:00:00", (1999, 12)), ("2026:03:01 10:00:00", (2026, 3)), ("2025:01:01 00:00:00", (2025, 1))] {
+            assert_eq!(year_month(date_ms(text).unwrap()), want, "{text}");
+        }
+        assert_eq!(date_ms("1970:00:00 00:00:00"), None);
+        assert_eq!(date_ms("2024:07:19 18:30:00"), Some(1_721_413_800_000));
+    }
+
+    #[test]
+    fn svg_is_drawn() {
+        let d = dir("svg");
+        fs::write(d.join("a.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f00"/></svg>"##).unwrap();
+        let s = scan(&d, &AtomicUsize::new(0));
+        assert_eq!((s.items[0].w, s.items[0].h), (40, 20));
+        let t = thumb(&s.items[0], &d, 256).unwrap().to_rgb8();
+        assert_eq!(t.dimensions(), (256, 128));
+        assert!(t.get_pixel(100, 60).0[0] > 240);
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 
-use crate::media::{Item, natural_key};
+use crate::media::{Item, natural_key, year_month};
+use crate::similar::Sig;
 
 pub const TILE_W: f32 = 240.0;
 const GAP: f32 = 14.0;
@@ -35,7 +36,7 @@ impl R {
 }
 
 pub struct Cluster {
-    pub folder: String,
+    pub label: String,
     pub count: usize,
     pub rect: R,
 }
@@ -45,6 +46,8 @@ pub struct Layout {
     /// one entry per item of the whole folder; None = not on this board
     pub pos: Vec<Option<R>>,
     pub clusters: Vec<Cluster>,
+    /// what is on the board, in reading order
+    pub order: Vec<usize>,
 }
 
 fn aspect(it: &Item) -> f32 {
@@ -71,27 +74,42 @@ fn cols_for(n: usize, k: f32, max: usize) -> usize {
     (((n as f32).sqrt() * k).round() as usize).clamp(1, max)
 }
 
-/// One cluster per folder, clusters shelf-packed into a big rectangle.
+/// One cluster per folder.
 pub fn folders(items: &[Item]) -> Layout {
-    const HEAD: f32 = 100.0;
-    const CG: f32 = 260.0;
     let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
     for (i, it) in items.iter().enumerate() {
         groups.entry(natural_key(&it.folder)).or_default().push(i);
     }
+    clusters(items, groups.into_values().map(|l| (items[l[0]].folder.clone(), l)).collect())
+}
+
+/// One cluster per month, newest first.
+pub fn timeline(items: &[Item], list: Vec<usize>) -> Layout {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for i in newest_first(items, list) {
+        groups.entry(std::cmp::Reverse(year_month(items[i].when))).or_default().push(i);
+    }
+    clusters(items, groups.into_iter().map(|(k, l)| (format!("{} {}", MONTHS[k.0.1 as usize - 1], k.0.0), l)).collect())
+}
+
+/// Labelled groups, shelf-packed into a big rectangle.
+pub fn clusters(items: &[Item], groups: Vec<(String, Vec<usize>)>) -> Layout {
+    const HEAD: f32 = 100.0;
+    const CG: f32 = 260.0;
     let boxes: Vec<_> = groups
-        .into_values()
-        .map(|list| {
+        .into_iter()
+        .map(|(label, list)| {
             let (rects, size) = masonry(items, &list, cols_for(list.len(), 1.2, 40));
-            (list, rects, size)
+            (list, rects, size, label)
         })
         .collect();
     let area: f32 = boxes.iter().map(|b| (b.2.x + CG) * (b.2.y + HEAD + CG)).sum();
     let row_w = boxes.iter().fold(area.sqrt() * 1.6, |m, b| m.max(b.2.x));
 
-    let mut out = Layout { pos: vec![None; items.len()], clusters: vec![] };
+    let mut out = Layout { pos: vec![None; items.len()], ..Default::default() };
     let (mut at, mut row_h) = (Vec2::ZERO, 0.0f32);
-    for (list, rects, size) in boxes {
+    for (list, rects, size, label) in boxes {
         if at.x > 0.0 && at.x + size.x > row_w {
             at = vec2(0.0, at.y + row_h + CG);
             row_h = 0.0;
@@ -99,8 +117,9 @@ pub fn folders(items: &[Item]) -> Layout {
         for (&i, r) in list.iter().zip(&rects) {
             out.pos[i] = Some(R { min: r.min + at + vec2(0.0, HEAD), size: r.size });
         }
+        out.order.extend(&list);
         out.clusters.push(Cluster {
-            folder: items[list[0]].folder.clone(),
+            label,
             count: list.len(),
             rect: R { min: at, size: size + vec2(0.0, HEAD) },
         });
@@ -112,9 +131,23 @@ pub fn folders(items: &[Item]) -> Layout {
 
 /// Everything in one big masonry, newest first.
 pub fn flow(items: &[Item]) -> Layout {
-    let mut list: Vec<usize> = (0..items.len()).collect();
-    list.sort_by_key(|&i| std::cmp::Reverse(items[i].mtime));
-    place(items, &list, cols_for(list.len(), 1.35, 400))
+    wide(items, &newest_first(items, (0..items.len()).collect()))
+}
+
+fn newest_first(items: &[Item], mut list: Vec<usize>) -> Vec<usize> {
+    list.sort_by_key(|&i| std::cmp::Reverse(items[i].when));
+    list
+}
+
+/// Like flow, but running through the rainbow, with greys at the end.
+pub fn colors(items: &[Item], mut list: Vec<usize>, sigs: &[Option<Sig>]) -> Layout {
+    list.sort_by_key(|&i| sigs[i].as_ref().map_or((u32::MAX, 0), Sig::rainbow));
+    wide(items, &list)
+}
+
+/// One big masonry in the given order.
+pub fn wide(items: &[Item], list: &[usize]) -> Layout {
+    place(items, list, cols_for(list.len(), 1.35, 400))
 }
 
 /// Tabs: fixed 6-column masonry in insertion order.
@@ -123,7 +156,7 @@ pub fn tab(items: &[Item], list: &[usize]) -> Layout {
 }
 
 fn place(items: &[Item], list: &[usize], cols: usize) -> Layout {
-    let mut out = Layout { pos: vec![None; items.len()], clusters: vec![] };
+    let mut out = Layout { pos: vec![None; items.len()], clusters: vec![], order: list.to_vec() };
     for (&i, r) in list.iter().zip(masonry(items, list, cols).0) {
         out.pos[i] = Some(r);
     }
@@ -142,6 +175,9 @@ pub struct Pose {
 }
 
 impl Pose {
+    /// Stands for a tile that has not been on the board yet.
+    pub const GONE: Pose = Pose { pos: Vec3::ZERO, rot: Quat::IDENTITY, half: Vec2::ZERO, alpha: 0.0 };
+
     pub fn mix(&self, to: &Pose, t: f32) -> Pose {
         Pose {
             pos: self.pos.lerp(to.pos, t),
@@ -255,6 +291,8 @@ mod tests {
                 folder: format!("f{}", i % 3),
                 path: Default::default(),
                 video: false,
+                secs: 0.0,
+                when: i as u64 * 86_400_000 * 10,
                 w: 400,
                 h: 200 + (i as u32 * 37) % 500,
                 mtime: i as u64,
@@ -273,14 +311,14 @@ mod tests {
     #[test]
     fn layouts_place_everything_without_overlap() {
         let it = items(200);
-        for l in [folders(&it), flow(&it)] {
+        for l in [folders(&it), flow(&it), timeline(&it, (0..200).collect()), colors(&it, (0..200).collect(), &vec![None; 200])] {
             assert_eq!(l.pos.iter().flatten().count(), 200);
             no_overlap(&l);
         }
         let f = folders(&it);
         assert_eq!(f.clusters.len(), 3);
         for (i, p) in f.pos.iter().enumerate() {
-            let c = f.clusters.iter().find(|c| c.folder == it[i].folder).unwrap();
+            let c = f.clusters.iter().find(|c| c.label == it[i].folder).unwrap();
             assert!(c.rect.contains(p.unwrap().center()));
         }
     }

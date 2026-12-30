@@ -146,16 +146,16 @@ pub fn poster(path: &Path) -> Option<DynamicImage> {
     #[cfg(windows)]
     return win::poster(path).inspect_err(|e| eprintln!("poster of {}: {e}", path.display())).ok();
     #[cfg(not(windows))]
-    {
+    ["0.5", "0"].iter().find_map(|at| {
         let out = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-ss", "0.5", "-i"])
+            .args(["-v", "error", "-ss", at, "-i"])
             .arg(path)
             .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
             .stdin(std::process::Stdio::null())
             .output()
             .ok()?;
         image::load_from_memory(&out.stdout).ok()
-    }
+    })
 }
 
 /// The picture Windows Explorer would show. Covers formats this app cannot decode itself
@@ -285,19 +285,24 @@ mod win {
             let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             reader.SetStreamSelection(video, true)?;
-            let turn = reader.GetNativeMediaType(video, 0)?.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
+            let native = reader.GetNativeMediaType(video, 0)?;
+            let turn = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
             let want = MFCreateMediaType()?;
             want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             want.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
             reader.SetCurrentMediaType(video, None, &want)?;
-            // the very first frame is often black
-            let _ = reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(5_000_000i64));
-
             let mut sample = None;
-            for _ in 0..200 {
-                let mut flags = 0;
-                reader.ReadSample(video, 0, None, Some(&mut flags), None, Some(&mut sample))?;
-                if sample.is_some() || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+            // the very first frame is often black, but a short clip may have nothing at 0.5 s
+            for at in [5_000_000i64, 0] {
+                let _ = reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at));
+                for _ in 0..200 {
+                    let mut flags = 0;
+                    reader.ReadSample(video, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+                    if sample.is_some() || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                        break;
+                    }
+                }
+                if sample.is_some() {
                     break;
                 }
             }
@@ -321,6 +326,11 @@ mod win {
             });
             buffer.Unlock()?;
             let img = DynamicImage::ImageRgb8(img.ok_or_else(|| Error::new(E_FAIL, "odd frame layout"))?);
+            // codecs store whole blocks, so 1080 rows arrive as 1088; the rest is padding
+            let img = match aperture(&kind).or_else(|| aperture(&native)) {
+                Some([x, y, cx, cy]) if cx > 0 && cy > 0 && x + cx <= w as u32 && y + cy <= h as u32 => img.crop_imm(x, y, cx, cy),
+                _ => img,
+            };
             // the value is how far the picture was turned counter-clockwise when stored
             Ok(match turn {
                 90 => img.rotate90(),
@@ -329,6 +339,16 @@ mod win {
                 _ => img,
             })
         }
+    }
+
+    /// The part of a frame that is meant to be seen: x, y, width, height.
+    fn aperture(kind: &IMFMediaType) -> Option<[u32; 4]> {
+        // MFVideoArea: two offsets as (fraction, whole) pairs of 16 bits, then the size
+        let mut b = [0u8; 16];
+        unsafe { kind.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut b, None).ok()? };
+        let short = |i| u16::from_le_bytes([b[i], b[i + 1]]) as u32;
+        let long = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        Some([short(2), short(6), long(8), long(12)])
     }
 
     pub fn system_thumb(path: &Path, max: u32) -> Result<Option<DynamicImage>> {
@@ -430,14 +450,23 @@ mod win {
             let mut surface: Option<(IWICBitmap, i32, i32)> = None;
             let mut shown = i64::MIN;
             loop {
-                match cmds.recv_timeout(Duration::from_millis(5)) {
-                    Ok(Cmd::Play(true)) => engine.Play()?,
-                    Ok(Cmd::Play(false)) => engine.Pause()?,
-                    Ok(Cmd::Seek(t)) => engine.SetCurrentTime(t)?,
-                    Ok(Cmd::Volume(v)) => engine.SetVolume(v)?,
-                    Ok(Cmd::Speed(v)) => engine.SetPlaybackRate(v)?,
-                    Err(RecvTimeoutError::Timeout) => {}
+                let first = match cmds.recv_timeout(Duration::from_millis(5)) {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                };
+                let mut seek = None;
+                for c in first.into_iter().chain(cmds.try_iter()) {
+                    match c {
+                        Cmd::Play(true) => engine.Play()?,
+                        Cmd::Play(false) => engine.Pause()?,
+                        Cmd::Seek(t) => seek = Some(t), // only the last one while scrubbing
+                        Cmd::Volume(v) => engine.SetVolume(v)?,
+                        Cmd::Speed(v) => engine.SetPlaybackRate(v)?,
+                    }
+                }
+                if let Some(t) = seek {
+                    engine.SetCurrentTime(t)?;
                 }
                 let failed = events.failed.load(Relaxed);
                 if failed != 0 {
@@ -574,7 +603,7 @@ mod tests {
             {
                 let s = p.status.lock().unwrap();
                 let f = s.frame.as_ref().unwrap();
-                assert_eq!(f.size(), size, "{name}");
+                assert_eq!(f.resolution(), size, "{name}");
                 let got = corners(size[0], size[1], |x, y| {
                     let c = f.pixels()[y * size[0] + x];
                     [c.r(), c.g(), c.b()]

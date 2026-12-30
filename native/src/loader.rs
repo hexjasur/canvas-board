@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::media::{Item, Rgba, shrink, thumb, to_rgba};
+use crate::similar::Sig;
 
 /// Longest thumbnail side for each detail level.
 pub const PX: [u32; 3] = [64, 256, 1024];
@@ -17,6 +18,8 @@ pub struct Done {
     pub level: usize,
     /// None = the file could not be decoded
     pub image: Option<Rgba>,
+    /// what the picture looks like, sent along with the smallest level
+    pub sig: Option<Sig>,
 }
 
 #[derive(Default)]
@@ -50,12 +53,13 @@ impl Loader {
     }
 
     /// Switches to another set of files; results for the old set carry the old generation.
-    pub fn reset(&self, generation: u64, items: Arc<Vec<Item>>) {
+    /// `have` marks items whose smallest level is already on the GPU.
+    pub fn reset(&self, generation: u64, items: Arc<Vec<Item>>, have: Vec<bool>) {
         let mut q = self.shared.0.lock().unwrap();
         *q = Queue {
             generation,
-            rest: (0..items.len()).filter(|&i| !items[i].video).collect(),
-            base: vec![false; items.len()],
+            rest: (0..items.len()).filter(|&i| !have[i]).collect(),
+            base: have,
             items,
             ..Default::default()
         };
@@ -103,13 +107,14 @@ fn work(shared: &(Mutex<Queue>, Condvar), tx: &SyncSender<Done>, cache: &std::pa
         // The smallest level is derived from the 256 px one, which is what the disk cache holds.
         // A malformed file must not take the worker down with it.
         let made = std::panic::catch_unwind(|| thumb(&items[item], cache, PX[level.max(1)])).ok().flatten();
-        let send = |level, image| tx.send(Done { generation, item, level, image }).is_ok();
+        let send = |level, image, sig| tx.send(Done { generation, item, level, image, sig }).is_ok();
         let mut ok = true;
         if need_base || level == 0 {
-            ok &= send(0, made.as_ref().and_then(|m| shrink(m, PX[0])).as_ref().map(to_rgba));
+            let tiny = made.as_ref().and_then(|m| shrink(m, PX[0]));
+            ok &= send(0, tiny.as_ref().map(to_rgba), tiny.as_ref().map(Sig::of));
         }
         if level > 0 {
-            ok &= send(level, made.as_ref().map(to_rgba));
+            ok &= send(level, made.as_ref().map(to_rgba), None);
         }
         if !ok {
             return; // the app is gone

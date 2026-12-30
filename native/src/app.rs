@@ -1,21 +1,30 @@
 //! The window: state, input and everything drawn around the tiles.
 
+mod actions;
+mod viewer;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, pos2};
 use glam::{EulerRot, Mat3, Quat, Vec2, Vec3, vec2, vec3};
 
+use crate::files;
 use crate::gpu::{Gpu, Tile};
 use crate::layout::{self, Arrangement, Layout, Pose, R, SHAPES, Shape};
 use crate::loader::Loader;
 use crate::media::{self, Item, Scan};
+use crate::similar::Sig;
 use crate::store::{self, Board, Cam, Session, TabDef, Xy};
+use crate::tray::{self, Tray};
 use crate::view::{self, Eye, View, ease};
+
+use actions::{FOUND, Found, Msg, PickFor, Step};
+use viewer::{Viewer, clock};
 
 const BG: Color32 = Color32::from_rgb(10, 10, 12);
 const PANEL: Color32 = Color32::from_rgb(16, 16, 20);
@@ -23,6 +32,12 @@ const LINE: Color32 = Color32::from_rgb(40, 40, 46);
 const TEXT: Color32 = Color32::from_rgb(232, 232, 234);
 const DIM: Color32 = Color32::from_rgb(138, 138, 147);
 const ACC: Color32 = Color32::from_rgb(212, 255, 58);
+
+/// Layouts of the whole folder: name in the board file, name on screen.
+const LAYOUTS: [(&str, &str); 4] = [("folders", "Folders"), ("flow", "Flow"), ("timeline", "Timeline"), ("colors", "Colors")];
+
+/// The folder has to be quiet for this long before it is read again.
+const SETTLE: Duration = Duration::from_millis(400);
 
 const MORPH_SECS: f32 = 0.9;
 
@@ -40,17 +55,10 @@ enum Drag {
     Move { from: Vec2 },
 }
 
-struct Viewer {
-    item: usize,
-    image: Option<egui::TextureHandle>,
-    failed: bool,
-    load: Option<Receiver<Option<egui::ColorImage>>>,
-    zoom: f32,
-    pan: egui::Vec2,
-}
-
 enum Ask {
-    Trash(Vec<usize>),
+    /// ids of the files
+    Trash(Vec<String>),
+    RenameFile(String, String),
     RenameTab(String, String),
 }
 
@@ -64,12 +72,25 @@ pub struct App {
     session: Session,
     items: Arc<Vec<Item>>,
     index: HashMap<String, usize>,
-    scan: Option<(Receiver<Scan>, Arc<AtomicUsize>)>,
-    pick: Option<Receiver<Option<PathBuf>>>,
+    scan: Option<Scanning>,
+    pick: Option<(Receiver<Option<PathBuf>>, PickFor)>,
+    /// files waiting for the folder they should be copied to
+    to_copy: Vec<PathBuf>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    /// time of the last change in the folder, until it has been looked at
+    changed: Arc<Mutex<Option<Instant>>>,
+    watch: Arc<Mutex<Option<notify::RecommendedWatcher>>>,
+    /// new id -> id under which the picture is loaded
+    aliases: HashMap<String, String>,
     fade: Vec<f32>,
     failed: Vec<bool>,
+    sigs: Vec<Option<Sig>>,
 
     board: Board,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    found: Option<Found>,
     dirty: Option<Instant>,
     layout: Layout,
     folders: Vec<(String, usize)>,
@@ -100,7 +121,10 @@ pub struct App {
     selected: HashSet<usize>,
     drag: Drag,
     hover: Option<usize>,
+    /// tiles the open right-click menu is about; empty = the background
+    menu_for: Vec<usize>,
     tab_rects: Vec<(String, Rect)>,
+    folder_rects: Vec<(String, Rect)>,
     query: String,
     kind: Kind,
     sidebar: bool,
@@ -108,11 +132,22 @@ pub struct App {
     stats: bool,
     loaded: bool,
     viewer: Option<Viewer>,
+    slideshow: bool,
     ask: Option<Ask>,
     toast: Option<(String, Instant)>,
     frames: Vec<(Instant, f32)>,
     shown: usize,
     started: Instant,
+
+    tray: Option<Tray>,
+    tray_events: Receiver<tray::Event>,
+    quit: bool,
+}
+
+struct Scanning {
+    result: Receiver<Scan>,
+    found: Arc<AtomicUsize>,
+    quiet: bool,
 }
 
 impl App {
@@ -120,6 +155,9 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         style(&ctx);
         let wake = ctx.clone();
+        let (tx, rx) = channel();
+        let (tray_tx, tray_events) = channel();
+        let tray = Tray::new(&ctx, tray_tx);
         let session: Session = store::load(&store::session_file());
         let first = folder.or_else(|| session.recents.first().cloned()).filter(|p| p.is_dir());
         let mut app = App {
@@ -133,9 +171,19 @@ impl App {
             index: HashMap::new(),
             scan: None,
             pick: None,
+            to_copy: vec![],
+            tx,
+            rx,
+            changed: Arc::default(),
+            watch: Arc::default(),
+            aliases: HashMap::new(),
             fade: vec![],
             failed: vec![],
+            sigs: vec![],
             board: Board::default(),
+            undo: vec![],
+            redo: vec![],
+            found: None,
             dirty: None,
             layout: Layout::default(),
             folders: vec![],
@@ -162,7 +210,9 @@ impl App {
             selected: HashSet::new(),
             drag: Drag::None,
             hover: None,
+            menu_for: vec![],
             tab_rects: vec![],
+            folder_rects: vec![],
             query: String::new(),
             kind: Kind::All,
             sidebar: true,
@@ -170,11 +220,15 @@ impl App {
             stats,
             loaded: false,
             viewer: None,
+            slideshow: false,
             ask: None,
             toast: None,
             frames: vec![],
             shown: 0,
             started: Instant::now(),
+            tray,
+            tray_events,
+            quit: false,
         };
         if let Some(p) = first {
             app.open(p);
@@ -190,20 +244,51 @@ impl App {
         self.board = if file.exists() { store::load(&file) } else { store::from_tauri_app(&root).unwrap_or_default() };
         self.session.touch(&root);
         let _ = store::save(&store::session_file(), &self.session);
+        self.watch(root.clone());
         self.root = Some(root);
         self.shape = None;
-        self.items = Arc::default();
+        self.found = None;
+        self.undo.clear();
+        self.redo.clear();
+        self.aliases.clear();
+        self.scan = None;
+        self.viewer = None;
         self.adopt(vec![]);
         self.fitted = false;
-        self.rescan();
+        self.rescan(false);
     }
 
-    fn rescan(&mut self) {
+    /// Notices files that come, go or change while the folder is open.
+    fn watch(&mut self, root: PathBuf) {
+        use notify::Watcher;
+        self.changed = Arc::default();
+        self.watch = Arc::default();
+        let (changed, slot, ctx) = (self.changed.clone(), self.watch.clone(), self.ctx.clone());
+        // can take a while for a big tree
+        std::thread::spawn(move || {
+            let tell = move |e: notify::Result<notify::Event>| {
+                if e.is_ok_and(|e| !e.kind.is_access()) {
+                    *changed.lock().unwrap() = Some(Instant::now());
+                    ctx.request_repaint_after(SETTLE + Duration::from_millis(20));
+                }
+            };
+            let made = notify::recommended_watcher(tell).and_then(|mut w| w.watch(&root, notify::RecursiveMode::Recursive).map(|()| w));
+            match made {
+                Ok(w) => *slot.lock().unwrap() = Some(w),
+                Err(e) => eprintln!("not watching {}: {e}", root.display()),
+            }
+        });
+    }
+
+    fn rescan(&mut self, quiet: bool) {
         let Some(root) = self.root.clone() else { return };
-        let (tx, rx) = channel();
+        *self.changed.lock().unwrap() = None;
+        let (tx, result) = channel();
         let found = Arc::new(AtomicUsize::new(0));
-        self.scan = Some((rx, found.clone()));
-        self.started = Instant::now();
+        self.scan = Some(Scanning { result, found: found.clone(), quiet });
+        if !quiet {
+            self.started = Instant::now();
+        }
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(media::scan(&root, &found));
@@ -211,23 +296,41 @@ impl App {
         });
     }
 
-    /// Takes over a fresh list of files.
+    /// Takes over a fresh list of files, keeping everything known about those that stayed.
     fn adopt(&mut self, items: Vec<Item>) {
+        let aliases = std::mem::take(&mut self.aliases);
+        let old: Vec<Option<usize>> = items
+            .iter()
+            .map(|it| {
+                let o = *self.index.get(aliases.get(&it.id).unwrap_or(&it.id))?;
+                (self.items[o].mtime == it.mtime && self.items[o].size == it.size).then_some(o)
+            })
+            .collect();
+        let n = items.len();
+        let known = old.iter().any(Option::is_some);
+        let new: HashMap<usize, usize> = old.iter().enumerate().filter_map(|(i, o)| o.map(|o| (o, i))).collect();
+        self.to = if known { old.iter().map(|o| o.map_or(Pose::GONE, |o| self.pose(o))).collect() } else { vec![] };
+        self.from.clear();
+        self.morph = 1.0;
+        self.fade = old.iter().map(|o| o.map_or(0.0, |o| self.fade[o])).collect();
+        self.failed = old.iter().map(|o| o.is_some_and(|o| self.failed[o])).collect();
+        self.sigs = old.iter().map(|o| o.and_then(|o| self.sigs[o].take())).collect();
+        self.selected = self.selected.iter().filter_map(|o| new.get(o).copied()).collect();
+        self.menu_for = self.menu_for.iter().filter_map(|o| new.get(o).copied()).collect();
+        self.hover = None;
+        match self.viewer.as_ref().map(|v| new.get(&v.item).copied()) {
+            Some(Some(i)) => self.viewer.as_mut().unwrap().item = i,
+            Some(None) => self.close_viewer(),
+            None => {}
+        }
+
         self.generation += 1;
         self.loaded = false;
         self.items = Arc::new(items);
-        let n = self.items.len();
         self.index = self.items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
-        self.gpu.reset(n);
-        self.loader.reset(self.generation, self.items.clone());
-        self.fade = vec![0.0; n];
-        self.failed = vec![false; n];
-        self.selected.clear();
-        self.hover = None;
-        self.viewer = None;
-        self.drag = Drag::None;
-        self.from.clear();
-        self.to.clear();
+        if known { self.gpu.remap(&old) } else { self.gpu.reset(n) }
+        let have = (0..n).map(|i| self.failed[i] || (self.sigs[i].is_some() && self.gpu.has(0, i))).collect();
+        self.loader.reset(self.generation, self.items.clone(), have);
 
         let mut count: BTreeMap<Vec<(u64, String)>, (String, usize)> = BTreeMap::new();
         for it in self.items.iter() {
@@ -238,6 +341,7 @@ impl App {
             }
         }
         self.folders = count.into_values().collect();
+        self.refresh_found();
         self.relayout();
     }
 
@@ -263,10 +367,13 @@ impl App {
     /* ---------------------------------------------------------- layout */
 
     fn tab(&self) -> Option<&TabDef> {
-        self.board.tabs.iter().find(|t| t.id == self.board.active_tab)
+        self.board.tabs.iter().find(|t| t.id == self.board.active_tab && self.found.is_none())
     }
 
     fn key(&self) -> String {
+        if self.found.is_some() {
+            return FOUND.into();
+        }
         self.tab().map_or_else(|| format!("all:{}", self.board.layout), |t| t.id.clone())
     }
 
@@ -277,18 +384,32 @@ impl App {
     /// Works out where every tile belongs now and lets them travel there.
     fn relayout(&mut self) {
         let items = self.items.clone();
-        self.layout = match self.tab() {
-            Some(t) => layout::tab(&items, &t.ids.iter().filter_map(|id| self.index.get(id).copied()).collect::<Vec<_>>()),
-            None if self.board.layout == "flow" => layout::flow(&items),
-            None => layout::folders(&items),
-        };
         let hidden: HashSet<&str> = self.folders.iter().map(|f| f.0.as_str()).filter(|f| self.is_hidden(f)).collect();
-        for (i, it) in items.iter().enumerate() {
-            if hidden.contains(it.folder.as_str()) {
-                self.layout.pos[i] = None;
+        let shown = || (0..items.len()).filter(|&i| !hidden.contains(items[i].folder.as_str())).collect::<Vec<_>>();
+        let indices = |ids: &[String]| ids.iter().filter_map(|id| self.index.get(id).copied()).collect::<Vec<_>>();
+        let mut layout = match (&self.found, self.tab()) {
+            (Some(Found { like: Some(_), groups }), _) => layout::wide(&items, &groups.first().map_or(vec![], |g| indices(&g.1))),
+            (Some(f), _) => layout::clusters(&items, f.groups.iter().map(|g| (g.0.clone(), indices(&g.1))).filter(|g| g.1.len() > 1).collect()),
+            (_, Some(t)) => layout::tab(&items, &indices(&t.ids)),
+            _ => match self.board.layout.as_str() {
+                "flow" => layout::flow(&items),
+                "timeline" => layout::timeline(&items, shown()),
+                "colors" => layout::colors(&items, shown(), &self.sigs),
+                _ => {
+                    let mut l = layout::folders(&items);
+                    l.clusters.retain(|c| !hidden.contains(c.label.as_str()));
+                    l
+                }
+            },
+        };
+        if self.found.is_none() {
+            for (i, it) in items.iter().enumerate() {
+                if hidden.contains(it.folder.as_str()) {
+                    layout.pos[i] = None;
+                }
             }
         }
-        self.layout.clusters.retain(|c| !hidden.contains(c.folder.as_str()));
+        self.layout = layout;
         if let Some(moved) = self.board.overrides.get(&self.key()) {
             for (id, p) in moved {
                 if let Some(r) = self.index.get(id).and_then(|&i| self.layout.pos[i].as_mut()) {
@@ -321,6 +442,10 @@ impl App {
         }
         self.morph = if fresh { 1.0 } else { 0.0 };
         self.from = if fresh { to.clone() } else { now };
+        for (a, b) in self.from.iter_mut().zip(&to).filter(|(a, _)| a.half == Vec2::ZERO) {
+            // a new file appears where it belongs
+            *a = Pose { half: b.half * 0.6, alpha: 0.0, ..*b };
+        }
         self.to = to;
         self.spin = 0.0;
     }
@@ -400,6 +525,7 @@ impl App {
     }
 
     fn add_to_tab(&mut self, target: &str, list: &[usize]) {
+        self.note(if list.is_empty() { "new tab" } else { "added to a tab" });
         let ids: Vec<String> = list.iter().map(|&i| self.items[i].id.clone()).collect();
         let n = ids.len();
         let name = if target == "+" {
@@ -423,53 +549,14 @@ impl App {
         }
     }
 
-    fn open_item(&mut self, i: usize) {
-        if self.items[i].video {
-            if let Err(e) = open_external(&self.items[i].path) {
-                self.say(format!("Could not open the video: {e}"));
-            }
-            return;
-        }
-        let (tx, rx) = channel();
-        let (path, ctx) = (self.items[i].path.clone(), self.ctx.clone());
-        let max = self.ctx.input(|i| i.max_texture_side).min(8192) as u32;
-        std::thread::spawn(move || {
-            let made = std::panic::catch_unwind(|| {
-                let img = media::decode(&path)?;
-                let img = if img.width().max(img.height()) > max { media::shrink(&img, max)? } else { img };
-                let size = [img.width() as usize, img.height() as usize];
-                Some(egui::ColorImage::from_rgba_unmultiplied(size, &img.into_rgba8()))
-            });
-            let _ = tx.send(made.ok().flatten());
-            ctx.request_repaint();
-        });
-        self.viewer = Some(Viewer { item: i, image: None, failed: false, load: Some(rx), zoom: 1.0, pan: egui::Vec2::ZERO });
-    }
-
-    fn trash(&mut self, list: &[usize]) {
-        let mut gone = 0;
-        let mut error = None;
-        for &i in list {
-            match trash::delete(&self.items[i].path) {
-                Ok(()) => gone += 1,
-                Err(e) => error = Some(e.to_string()),
-            }
-        }
-        self.say(match error {
-            Some(e) => format!("{gone} moved to trash, {} failed: {e}", list.len() - gone),
-            None => format!("{gone} moved to trash"),
-        });
-        self.rescan();
-    }
-
-    fn pick_folder(&mut self) {
+    fn pick_folder(&mut self, what: PickFor) {
         if self.pick.is_some() {
             return;
         }
         let (tx, rx) = channel();
-        self.pick = Some(rx);
+        self.pick = Some((rx, what));
         let ctx = self.ctx.clone();
-        let dialog = rfd::AsyncFileDialog::new().set_title("Choose a folder to browse").pick_folder();
+        let dialog = rfd::AsyncFileDialog::new().set_title(if what == PickFor::Open { "Choose a folder to browse" } else { "Copy to this folder" }).pick_folder();
         std::thread::spawn(move || {
             let _ = tx.send(block_on(dialog).map(|h| h.path().to_path_buf()));
             ctx.request_repaint();
@@ -479,37 +566,55 @@ impl App {
     /* ---------------------------------------------------- frame parts */
 
     fn receive(&mut self) {
-        if let Some(rx) = &self.pick
+        if let Some((rx, what)) = &self.pick
             && let Ok(p) = rx.try_recv()
         {
+            let what = *what;
             self.pick = None;
-            if let Some(p) = p {
-                self.open(p);
+            match p {
+                Some(p) if what == PickFor::Open => self.open(p),
+                Some(p) => self.copy_files_to(p),
+                None => {}
             }
         }
-        if let Some((rx, _)) = &self.scan
-            && let Ok(scan) = rx.try_recv()
+        self.messages();
+        let settled = self.changed.lock().unwrap().is_some_and(|t| t.elapsed() >= SETTLE);
+        if settled && self.scan.is_none() {
+            self.rescan(true);
+        }
+        // indices must not change under a drag
+        if matches!(self.drag, Drag::None)
+            && let Some(s) = &self.scan
+            && let Ok(scan) = s.result.try_recv()
         {
+            let quiet = s.quiet;
             self.scan = None;
-            let secs = self.started.elapsed().as_secs_f32();
-            if self.stats {
-                println!("scan: {} files in {secs:.3} s", scan.items.len());
+            if !quiet {
+                if self.stats {
+                    println!("scan: {} files in {:.3} s", scan.items.len(), self.started.elapsed().as_secs_f32());
+                }
+                let mut msg = format!("{} files", scan.items.len());
+                if scan.truncated {
+                    msg += &format!(" (stopped at {})", media::MAX_FILES);
+                }
+                if scan.unreadable > 0 {
+                    msg += &format!(", {} unreadable", scan.unreadable);
+                }
+                self.say(msg);
             }
-            let mut msg = format!("{} files", scan.items.len());
-            if scan.truncated {
-                msg += &format!(" (stopped at {})", media::MAX_FILES);
+            let same = |a: &Item, b: &Item| a.id == b.id && a.mtime == b.mtime && a.size == b.size;
+            if scan.items.len() != self.items.len() || !scan.items.iter().zip(self.items.iter()).all(|(a, b)| same(a, b)) {
+                self.adopt(scan.items);
             }
-            if scan.unreadable > 0 {
-                msg += &format!(", {} unreadable", scan.unreadable);
-            }
-            self.say(msg);
-            self.adopt(scan.items);
         }
         let mut budget = 24 << 20;
         while budget > 0 {
             let Ok(d) = self.loader.done.try_recv() else { break };
             if d.generation != self.generation {
                 continue;
+            }
+            if d.sig.is_some() {
+                self.sigs[d.item] = d.sig;
             }
             match d.image {
                 Some(img) => {
@@ -519,20 +624,19 @@ impl App {
                 None => self.failed[d.item] = true,
             }
         }
-        if self.stats && !self.loaded && !self.items.is_empty() && (0..self.items.len()).all(|i| self.items[i].video || self.failed[i] || self.gpu.has(0, i)) {
+        if !self.loaded && !self.items.is_empty() && (0..self.items.len()).all(|i| self.failed[i] || self.sigs[i].is_some()) {
             self.loaded = true;
-            println!("all thumbnails: {:.2} s after opening, {} failed", self.started.elapsed().as_secs_f32(), self.failed.iter().filter(|f| **f).count());
+            if self.stats {
+                println!("all thumbnails: {:.2} s after opening, {} failed", self.started.elapsed().as_secs_f32(), self.failed.iter().filter(|f| **f).count());
+            }
+            // these two depend on what the pictures look like
+            if self.found.is_some() || self.board.layout == "colors" {
+                self.refresh_found();
+                self.relayout();
+            }
         }
         if budget <= 0 {
             self.ctx.request_repaint();
-        }
-        if let Some(v) = &mut self.viewer
-            && let Some(rx) = &v.load
-            && let Ok(img) = rx.try_recv()
-        {
-            v.load = None;
-            v.failed = img.is_none();
-            v.image = img.map(|i| self.ctx.load_texture("viewer", i, egui::TextureOptions::LINEAR));
         }
         if self.dirty.is_some_and(|t| t.elapsed().as_millis() > 600) {
             self.save_now();
@@ -555,7 +659,7 @@ impl App {
                 .into_iter()
                 .chain(self.board.tabs.iter().map(|t| (t.id.clone(), t.name.clone(), t.ids.len())))
                 .collect();
-            let active = self.tab().map_or("all".into(), |t| t.id.clone());
+            let active = if self.found.is_some() { String::new() } else { self.tab().map_or("all".into(), |t| t.id.clone()) };
             for (id, name, n) in tabs {
                 let on = id == active;
                 let text = RichText::new(format!("{name}  {n}")).color(if on { BG } else { DIM });
@@ -593,9 +697,11 @@ impl App {
                 self.add_to_tab("+", &list);
             }
             if let Some(id) = switch {
+                self.found = None;
                 self.switch_board(|b| b.active_tab = id, screen);
             }
             if let Some(id) = close {
+                self.note("closed a tab");
                 self.switch_board(
                     |b| {
                         b.tabs.retain(|t| t.id != id);
@@ -612,14 +718,15 @@ impl App {
                 if ui.button("?").on_hover_text("Shortcuts").clicked() {
                     self.help = !self.help;
                 }
-                if ui.button("Rescan").on_hover_text("Look for new and deleted files").clicked() {
-                    self.rescan();
-                }
+                ui.menu_button("Tools", |ui| self.tool_buttons(ui, screen));
                 let recents = self.session.recents.clone();
                 ui.menu_button("Open", |ui| {
                     if ui.button("Choose a folder…").clicked() {
-                        self.pick_folder();
+                        self.pick_folder(PickFor::Open);
                         ui.close();
+                    }
+                    if ui.add(egui::Button::new("Quit").shortcut_text("Ctrl+Q")).clicked() {
+                        self.quit();
                     }
                     ui.separator();
                     for p in recents {
@@ -633,19 +740,13 @@ impl App {
                     self.board.blur ^= true;
                     self.save_soon();
                 }
-                for s in SHAPES.into_iter().rev() {
-                    if ui.selectable_label(self.shape == Some(s), format!("{s:?}")).clicked() {
-                        self.set_shape(Some(s), screen);
-                    }
+                self.layout_picker(ui, screen);
+                let hint = self.undo_name().map_or("Nothing to undo".into(), |n| format!("Undo: {n}  (Ctrl+Z)"));
+                if ui.add_enabled(self.anything_moved(), egui::Button::new("Reset")).on_hover_text("Put moved tiles back in place (R)").clicked() {
+                    self.reset(&[]);
                 }
-                let flow = self.board.layout == "flow";
-                if ui.selectable_label(self.shape.is_none() && flow, "Flow").clicked() {
-                    self.set_shape(None, screen);
-                    self.switch_board(|b| b.layout = "flow".into(), screen);
-                }
-                if ui.selectable_label(self.shape.is_none() && !flow, "Folders").clicked() {
-                    self.set_shape(None, screen);
-                    self.switch_board(|b| b.layout = "folders".into(), screen);
+                if ui.add_enabled(self.undo_name().is_some(), egui::Button::new("Undo")).on_hover_text(hint).clicked() {
+                    self.step_back(false, screen);
                 }
                 ui.separator();
                 let mut kind = self.kind;
@@ -670,18 +771,47 @@ impl App {
         });
     }
 
+    fn layout_picker(&mut self, ui: &mut egui::Ui, screen: Vec2) {
+        let flat = LAYOUTS.iter().find(|l| l.0 == self.board.layout).unwrap_or(&LAYOUTS[0]);
+        let now = self.shape.map_or(flat.1.to_string(), |s| format!("{s:?}"));
+        egui::ComboBox::from_id_salt("layout").width(84.0).selected_text(now).height(400.0).show_ui(ui, |ui| {
+            ui.label(RichText::new("Board  (G)").small().color(DIM));
+            for (id, name) in LAYOUTS {
+                if ui.selectable_label(self.shape.is_none() && self.found.is_none() && flat.0 == id, name).clicked() {
+                    self.set_shape(None, screen);
+                    self.found = None;
+                    self.switch_board(|b| (b.layout, b.active_tab) = (id.into(), "all".into()), screen);
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("3D  (3)").small().color(DIM));
+            for s in SHAPES {
+                if ui.selectable_label(self.shape == Some(s), format!("{s:?}")).clicked() {
+                    self.set_shape(Some(s), screen);
+                }
+            }
+        });
+    }
+
     fn side_bar(&mut self, ui: &mut egui::Ui, screen: Vec2) {
         let name = self.root.as_deref().map(name_of).unwrap_or_default();
         ui.label(RichText::new(name).strong());
         ui.add_space(6.0);
         let mut toggle = None;
         let mut go = None;
+        let drop = matches!(self.drag, Drag::Move { .. }).then(|| ui.input(|i| i.pointer.latest_pos())).flatten();
+        let mut rects = vec![];
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 20.0, self.folders.len(), |ui, rows| {
             for (path, n) in &self.folders[rows] {
                 let hidden = self.is_hidden(path);
                 let depth = if path.is_empty() { 0 } else { path.matches('/').count() };
                 ui.horizontal(|ui| {
                     ui.set_height(20.0);
+                    let row = ui.max_rect();
+                    if drop.is_some_and(|p| row.contains(p)) {
+                        ui.painter().rect_stroke(row, 3.0, Stroke::new(2.0, ACC), StrokeKind::Outside);
+                    }
+                    rects.push((path.clone(), row));
                     let (spot, eye) = ui.allocate_exact_size(egui::vec2(16.0, 20.0), Sense::click());
                     let color = hue_color(path);
                     if hidden {
@@ -706,7 +836,9 @@ impl App {
                 });
             }
         });
+        self.folder_rects = rects;
         if let Some(p) = toggle {
+            self.note("folder shown or hidden");
             if let Some(k) = self.board.hidden.iter().position(|h| *h == p) {
                 self.board.hidden.remove(k);
             } else {
@@ -732,28 +864,39 @@ impl App {
         }
         let pressed = |k| ui.input(|i| i.key_pressed(k));
         let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+        if ctrl && pressed(Key::Q) {
+            return self.quit();
+        }
+        if pressed(Key::F11) {
+            self.toggle_fullscreen();
+        }
         if self.viewer.is_some() {
-            let step = pressed(Key::ArrowRight) as i32 - pressed(Key::ArrowLeft) as i32;
-            if step != 0 {
-                self.step_viewer(step);
-            }
-            if pressed(Key::Escape) {
-                self.viewer = None;
-            }
-            return;
+            return self.viewer_keys(ui);
         }
         if pressed(Key::Escape) {
             if self.help {
                 self.help = false;
+            } else if self.found.is_some() {
+                self.set_found(None, screen);
             } else if self.shape.is_some() {
                 self.set_shape(None, screen);
             } else {
                 self.selected.clear();
             }
         }
+        if ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            let list = self.picked();
+            self.copy(&list);
+        }
         if ctrl {
+            let shift = ui.input(|i| i.modifiers.shift);
             if pressed(Key::A) {
-                self.selected = (0..self.items.len()).filter(|&i| self.layout.pos[i].is_some() && self.active[i]).collect();
+                self.select_all();
+            }
+            if pressed(Key::Y) || (pressed(Key::Z) && shift) {
+                self.step_back(true, screen);
+            } else if pressed(Key::Z) {
+                self.step_back(false, screen);
             }
             return;
         }
@@ -762,6 +905,7 @@ impl App {
             if let Some(n) = NUM.iter().position(|&k| pressed(k)) {
                 let id = if n == 0 { Some("all".to_string()) } else { self.board.tabs.get(n - 1).map(|t| t.id.clone()) };
                 if let Some(id) = id {
+                    self.found = None;
                     self.switch_board(|b| b.active_tab = id, screen);
                 }
             }
@@ -775,6 +919,15 @@ impl App {
         }
         if pressed(Key::F3) {
             self.stats ^= true;
+        }
+        if pressed(Key::F5) {
+            self.rescan(false);
+        }
+        if pressed(Key::P) {
+            self.start_slideshow();
+        }
+        if pressed(Key::F2) && let [i] = self.picked()[..] {
+            self.ask_rename(i);
         }
         if pressed(Key::Backslash) {
             self.sidebar ^= true;
@@ -791,8 +944,15 @@ impl App {
             return;
         }
         if pressed(Key::G) {
-            let next = if self.board.layout == "flow" { "folders" } else { "flow" };
-            self.switch_board(|b| b.layout = next.into(), screen);
+            let at = LAYOUTS.iter().position(|l| l.0 == self.board.layout).unwrap_or(0);
+            let next = LAYOUTS[(at + 1) % LAYOUTS.len()];
+            self.found = None;
+            self.switch_board(|b| (b.layout, b.active_tab) = (next.0.into(), "all".into()), screen);
+            self.say(next.1);
+        }
+        if pressed(Key::R) {
+            let list = self.picked();
+            self.reset(&list);
         }
         if pressed(Key::F)
             && let Some(b) = self.bounds()
@@ -811,29 +971,15 @@ impl App {
             self.open_item(i);
         }
         if pressed(Key::Delete) && !self.selected.is_empty() {
-            if let Some(id) = self.tab().map(|t| t.id.clone()) {
-                // on a tab, Delete only takes tiles off the tab
-                let gone: HashSet<String> = self.selected.drain().map(|i| self.items[i].id.clone()).collect();
-                if let Some(t) = self.board.tabs.iter_mut().find(|t| t.id == id) {
-                    t.ids.retain(|i| !gone.contains(i));
-                }
-                self.save_soon();
-                self.relayout();
-            } else {
-                self.ask = Some(Ask::Trash(self.selected.iter().copied().collect()));
-            }
+            let list = self.picked();
+            // on a tab, Delete only takes tiles off the tab
+            if self.tab().is_some() { self.remove_from_tab(&list) } else { self.ask_trash(&list) }
         }
     }
 
-    fn step_viewer(&mut self, step: i32) {
-        let Some(v) = &self.viewer else { return };
-        let n = self.items.len() as i32;
-        let next = (1..=n)
-            .map(|k| (v.item as i32 + step * k).rem_euclid(n) as usize)
-            .find(|&i| self.layout.pos[i].is_some() && self.active[i] && !self.items[i].video);
-        if let Some(i) = next {
-            self.open_item(i);
-        }
+    /// The selection in reading order.
+    fn picked(&self) -> Vec<usize> {
+        self.layout.order.iter().copied().filter(|i| self.selected.contains(i)).collect()
     }
 
     /// Moves the cameras on by one frame. Returns true while something is still moving.
@@ -996,10 +1142,13 @@ impl App {
                     self.save_camera();
                 }
                 Drag::Move { from } => {
-                    let list: Vec<usize> = self.selected.iter().copied().collect();
+                    let list = self.picked();
+                    let folder = self.folder_rects.iter().find(|(_, r)| r.contains(pointer)).map(|t| t.0.clone());
                     let target = self.tab_rects.iter().find(|(_, r)| r.contains(pointer)).map(|t| t.0.clone());
                     if let Some(t) = target {
                         self.add_to_tab(&t, &list);
+                    } else if let (Some(f), true) = (folder, self.sidebar) {
+                        self.move_to_folder(&list, &f);
                     } else if r.rect.contains(pointer) {
                         self.drop_at(&list, world - from);
                     }
@@ -1021,6 +1170,7 @@ impl App {
     }
 
     fn drop_at(&mut self, list: &[usize], by: Vec2) {
+        self.note(format!("moved {} tile{}", list.len(), if list.len() == 1 { "" } else { "s" }));
         let key = self.key();
         let moved = self.board.overrides.entry(key).or_default();
         for &i in list {
@@ -1076,22 +1226,21 @@ impl App {
         {
             self.open_item(i);
         }
-        if let Some(i) = self.hover {
+        if r.secondary_clicked() {
+            // decided once, when the menu opens: the pointer leaves the tile on its way to an entry
+            self.menu_for = match self.hover {
+                Some(i) if self.selected.contains(&i) => self.picked(),
+                Some(i) => {
+                    self.selected = HashSet::from([i]);
+                    vec![i]
+                }
+                None => vec![],
+            };
+        }
+        if !self.items.is_empty() {
             r.context_menu(|ui| {
-                if ui.button("Open").clicked() {
-                    self.open_item(i);
-                    ui.close();
-                }
-                if ui.button("Show in folder").clicked() {
-                    if let Err(e) = reveal(&self.items[i].path) {
-                        self.say(e.to_string());
-                    }
-                    ui.close();
-                }
-                if ui.button("Move to trash…").clicked() {
-                    self.ask = Some(Ask::Trash(vec![i]));
-                    ui.close();
-                }
+                let list = self.menu_for.clone();
+                if list.is_empty() { self.board_menu(ui, screen) } else { self.tile_menu(ui, &list, screen) }
             });
         }
 
@@ -1114,12 +1263,13 @@ impl App {
             && !matches!(self.drag, Drag::Move { .. })
         {
             let it = &self.items[i];
-            let size = if it.w > 0 && !it.video { format!("  {}×{}", it.w, it.h) } else { String::new() };
+            let size = if it.w > 0 && !it.video { format!("  {}×{}", it.w, it.h) } else if it.secs > 0.0 { format!("  {}", clock(it.secs as f64)) } else { String::new() };
             chip(ui, rect.left_bottom() + egui::vec2(12.0, -12.0), Align2::LEFT_BOTTOM, &format!("{}{size}  {:.1} MB", it.id, it.size as f32 / 1e6), TEXT);
         }
         if self.items.is_empty() {
             self.empty(ui, rect);
         }
+        self.found_bar(ui, rect, screen);
     }
 
     fn tiles(&mut self, ui: &egui::Ui, view: &View, r: &egui::Response, dt: f32) {
@@ -1134,7 +1284,7 @@ impl App {
         let fog = self.space.as_ref().map_or(0.0, |s| s.fog);
         let mut out: Vec<(f32, Tile)> = Vec::with_capacity(4096);
         let mut want: Vec<(f32, usize, usize)> = vec![];
-        let mut marks: Vec<(Pos2, f32, usize)> = vec![];
+        let mut marks: Vec<(Pos2, f32, usize, Option<Pos2>)> = vec![];
         let mut fading = false;
 
         for i in 0..self.items.len() {
@@ -1169,7 +1319,7 @@ impl App {
 
             let px = p.half.max_element() * 2.0 * scale * ppp;
             let ideal = if px > 300.0 { 2 } else if px > 72.0 { 1 } else { 0 };
-            if !self.items[i].video && !self.failed[i] {
+            if !self.failed[i] {
                 let far = (at - r.rect.center()).length() - px;
                 let need = (0..=ideal).find(|&l| !self.gpu.has(l, i));
                 if let Some(l) = need {
@@ -1187,8 +1337,9 @@ impl App {
                 self.fade[i] = (self.fade[i] + dt * 5.0).min(1.0);
                 fading = true;
             }
-            if level.is_none() && px > 46.0 && (self.items[i].video || self.failed[i]) && self.active[i] {
-                marks.push((at, px / ppp, i));
+            if px > 46.0 && (self.items[i].video || (self.failed[i] && level.is_none())) && self.active[i] && alpha > 0.5 {
+                let corner = (flat && p.half.x * scale > 40.0).then(|| at + egui::vec2(p.half.x, p.half.y) * scale);
+                marks.push((at, px / ppp, i, corner));
             }
             let m = Mat3::from_quat(p.rot);
             let border = if held || self.selected.contains(&i) { 2.5 * ppp } else if self.hover == Some(i) { 1.2 * ppp } else { 0.0 };
@@ -1243,12 +1394,19 @@ impl App {
         let shape = self.gpu.paint(r.rect, &view.scene(grid, self.gpu.srgb), &all);
         ui.painter().add(shape);
 
-        for (at, px, i) in marks {
+        for (at, px, i, corner) in marks {
             let it = &self.items[i];
             if it.video {
-                let k = (px * 0.09).clamp(5.0, 26.0);
+                let k = (px * 0.07).clamp(5.0, 20.0);
+                ui.painter().circle_filled(at, k * 1.9, Color32::from_black_alpha(120));
                 let corners = vec![at + egui::vec2(-k * 0.7, -k), at + egui::vec2(k, 0.0), at + egui::vec2(-k * 0.7, k)];
-                ui.painter().add(egui::Shape::convex_polygon(corners, TEXT.gamma_multiply(0.75), Stroke::NONE));
+                ui.painter().add(egui::Shape::convex_polygon(corners, TEXT.gamma_multiply(0.9), Stroke::NONE));
+                if let (Some(c), true) = (corner, it.secs > 0.0) {
+                    let text = ui.painter().layout_no_wrap(clock(it.secs as f64), FontId::monospace(11.0), TEXT);
+                    let area = Align2::RIGHT_BOTTOM.anchor_size(c - egui::vec2(9.0, 7.0), text.size());
+                    ui.painter().rect_filled(area.expand2(egui::vec2(4.0, 2.0)), 3.0, Color32::from_black_alpha(165));
+                    ui.painter().galley(area.min, text, TEXT);
+                }
                 continue;
             }
             let ext = it.path.extension().map_or(String::new(), |e| e.to_string_lossy().to_uppercase());
@@ -1267,8 +1425,8 @@ impl App {
             }
             let clip = Rect::from_min_max(pos2(at.x, at.y - size * 1.5), pos2(at.x + w + 200.0 * c.z, at.y + 4.0)).intersect(rect);
             let p = ui.painter().with_clip_rect(clip);
-            let name = if k.folder.is_empty() { "/" } else { &k.folder };
-            let done = p.text(at, Align2::LEFT_BOTTOM, name, FontId::proportional(size), hue_color(&k.folder));
+            let name = if k.label.is_empty() { "/" } else { &k.label };
+            let done = p.text(at, Align2::LEFT_BOTTOM, name, FontId::proportional(size), hue_color(&k.label));
             p.text(pos2(done.max.x + size * 0.5, at.y), Align2::LEFT_BOTTOM, k.count, FontId::monospace((size * 0.6).round().max(9.0)), DIM);
         }
     }
@@ -1290,7 +1448,7 @@ impl App {
             }
         }
         for q in &self.layout.clusters {
-            p.rect_filled(boxed(q.rect), 0.0, hue_color(&q.folder).gamma_multiply(0.55));
+            p.rect_filled(boxed(q.rect), 0.0, hue_color(&q.label).gamma_multiply(0.55));
         }
         let seen = R { min: view::to_world(self.cam, Vec2::ZERO), size: screen / self.cam.z };
         p.rect_stroke(boxed(seen).intersect(area.expand(4.0)), 0.0, Stroke::new(1.5, ACC), StrokeKind::Inside);
@@ -1307,7 +1465,7 @@ impl App {
         let mut open = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), egui::vec2(440.0, 320.0))), |ui| {
             ui.vertical_centered(|ui| {
-                if let Some((_, found)) = &self.scan {
+                if let Some(Scanning { found, .. }) = &self.scan {
                     ui.add(egui::Spinner::new().size(28.0).color(ACC));
                     ui.label(format!("{} files found", found.load(Ordering::Relaxed)));
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
@@ -1318,7 +1476,7 @@ impl App {
                 ui.label(RichText::new("or drop one onto this window").color(DIM));
                 ui.add_space(12.0);
                 if ui.add(egui::Button::new(RichText::new("Choose a folder…").color(BG)).fill(ACC).min_size(egui::vec2(170.0, 34.0))).clicked() {
-                    self.pick_folder();
+                    self.pick_folder(PickFor::Open);
                 }
                 ui.add_space(16.0);
                 for p in self.session.recents.iter().take(6) {
@@ -1333,13 +1491,20 @@ impl App {
         }
     }
 
-    fn overlays(&mut self, ui: &mut egui::Ui) {
+    fn overlays(&mut self, ui: &mut egui::Ui, screen: Vec2) {
         let full = ui.ctx().content_rect();
         if let Drag::Move { .. } = self.drag
             && let Some(p) = ui.input(|i| i.pointer.latest_pos())
-            && self.tab_rects.iter().any(|(_, r)| r.contains(p))
         {
-            chip(ui, p + egui::vec2(14.0, 34.0), Align2::LEFT_TOP, &format!("add {}", self.selected.len()), ACC);
+            let n = self.selected.len();
+            let text = if self.tab_rects.iter().any(|(_, r)| r.contains(p)) {
+                Some(format!("add {n}"))
+            } else {
+                self.folder_rects.iter().find(|(_, r)| self.sidebar && r.contains(p)).map(|(f, _)| format!("move {n} to {}", if f.is_empty() { "/" } else { f }))
+            };
+            if let Some(t) = text {
+                chip(ui, p + egui::vec2(14.0, 34.0), Align2::LEFT_TOP, &t, ACC);
+            }
         }
         if let Some((text, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 3.0 {
@@ -1363,18 +1528,24 @@ impl App {
         if self.help {
             const KEYS: &[(&str, &str)] = &[
                 ("drag background, wheel", "pan, zoom to the cursor"),
-                ("drag a tile", "move it; onto a tab or + to add it"),
+                ("drag a tile", "move it; onto a tab or + to add it, onto a folder to move the file"),
+                ("right-click", "everything that can be done with a tile or the board"),
+                ("Ctrl+Z   Ctrl+Y", "undo, redo"),
+                ("R", "moved tiles back in place (selected ones, or all)"),
                 ("Shift + click / drag", "select several"),
                 ("double-click, Enter", "open; arrow keys step, Esc closes"),
                 ("Space or middle button + drag", "pan from anywhere"),
                 ("F   0   + -", "fit all, 100%, zoom"),
-                ("G", "folders / flow"),
+                ("G", "folders, flow, timeline, colors"),
                 ("3", "2D / 3D"),
                 ("B", "blur"),
                 ("/", "search"),
-                ("Ctrl+A   Esc   Del", "select all, clear, remove"),
+                ("Ctrl+A   Ctrl+C   Esc   Del", "select all, copy, clear, remove"),
+                ("F2   F5", "rename, rescan"),
+                ("P   F11", "slideshow, full screen"),
+                ("video: Space  J L  M", "play or pause, 5 s back or on, mute"),
                 ("Alt+1…9", "switch tab"),
-                ("\\   F3", "sidebar, performance numbers"),
+                ("\\   F3   Ctrl+Q", "sidebar, performance numbers, quit"),
             ];
             let m = egui::Modal::new(egui::Id::unique("help")).show(ui.ctx(), |ui| {
                 egui::Grid::new("keys").spacing([28.0, 7.0]).show(ui, |ui| {
@@ -1390,7 +1561,7 @@ impl App {
             }
         }
         self.dialog(ui.ctx().clone());
-        self.show_viewer(ui, full);
+        self.show_viewer(ui, full, screen);
     }
 
     fn dialog(&mut self, ctx: egui::Context) {
@@ -1400,13 +1571,13 @@ impl App {
             ui.set_width(320.0);
             let yes = match &mut ask {
                 Ask::Trash(list) => {
-                    let what = if let [i] = list[..] { self.items[i].name.clone() } else { format!("{} files", list.len()) };
+                    let what = if let [id] = &list[..] { id.clone() } else { format!("{} files", list.len()) };
                     ui.label(RichText::new(format!("Move {what} to the trash?")).strong());
-                    ui.label(RichText::new("You can restore it from there.").color(DIM));
+                    ui.label(RichText::new("Ctrl+Z brings it back.").color(DIM));
                     "Move to trash"
                 }
-                Ask::RenameTab(_, name) => {
-                    ui.label(RichText::new("Rename tab").strong());
+                Ask::RenameTab(_, name) | Ask::RenameFile(_, name) => {
+                    ui.label(RichText::new("New name").strong());
                     let r = ui.text_edit_singleline(name);
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         answer = Some(true);
@@ -1431,7 +1602,9 @@ impl App {
         match (answer, ask) {
             (None, ask) => self.ask = Some(ask),
             (Some(true), Ask::Trash(list)) => self.trash(&list),
+            (Some(true), Ask::RenameFile(id, name)) => self.rename_file(&id, &name),
             (Some(true), Ask::RenameTab(id, name)) => {
+                self.note("renamed a tab");
                 if let Some(t) = self.board.tabs.iter_mut().find(|t| t.id == id)
                     && !name.trim().is_empty()
                 {
@@ -1443,47 +1616,42 @@ impl App {
         }
     }
 
-    fn show_viewer(&mut self, ui: &mut egui::Ui, full: Rect) {
-        let Some(v) = &mut self.viewer else { return };
-        let it = &self.items[v.item];
-        let mut close = false;
-        egui::Area::new(egui::Id::unique("viewer")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
-            let r = ui.allocate_rect(full, Sense::click_and_drag());
-            ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(238));
-            if let Some(t) = &v.image {
-                let size = t.resolution_vec2();
-                let fit = (full.shrink(48.0).size() / size).min_elem().min(1.0);
-                if let Some(p) = r.hover_pos() {
-                    let k = ui.input(|i| (i.smooth_scroll_delta().y * 0.004).exp() * i.zoom_delta());
-                    if k != 1.0 {
-                        let next = (v.zoom * k).clamp(1.0, 24.0);
-                        // keep the point under the cursor still
-                        v.pan = (p - full.center()) - ((p - full.center()) - v.pan) * (next / v.zoom);
-                        v.zoom = next;
-                    }
-                }
-                v.pan += r.drag_delta();
-                if v.zoom <= 1.0 {
-                    v.pan = egui::Vec2::ZERO;
-                }
-                let at = Rect::from_center_size(full.center() + v.pan, size * fit * v.zoom);
-                ui.painter().image(t.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                close = r.clicked() && r.interact_pointer_pos().is_some_and(|p| !at.contains(p));
-            } else if v.failed {
-                ui.painter().text(full.center(), Align2::CENTER_CENTER, "This format can't be shown yet", FontId::proportional(18.0), DIM);
-                close = r.clicked();
-            } else {
-                ui.put(Rect::from_center_size(full.center(), egui::vec2(30.0, 30.0)), egui::Spinner::new().size(30.0).color(ACC));
-            }
-            ui.painter().text(full.center_bottom() - egui::vec2(0.0, 20.0), Align2::CENTER_CENTER, format!("{}   {}×{}", it.id, it.w, it.h), FontId::monospace(12.0), DIM);
-        });
-        if close {
-            self.viewer = None;
-        }
+    fn quit(&mut self) {
+        self.quit = true;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
 
 impl eframe::App for App {
+    /// Also runs while the window is hidden, unlike `ui`.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        while let Ok(e) = self.tray_events.try_recv() {
+            if self.stats {
+                println!("tray: {e:?}");
+            }
+            if e == tray::Event::Quit {
+                self.quit();
+                continue;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Some(p) = store::handed_over() {
+                self.open(p);
+            }
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quit && self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // also ends the sound of a video
+            self.close_viewer();
+            self.save_now();
+            if self.stats {
+                println!("tray: hidden");
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let begin = Instant::now();
         let dt = ui.input(|i| i.stable_dt).min(0.05);
@@ -1498,7 +1666,7 @@ impl eframe::App for App {
             egui::Panel::left("side").exact_size(side).resizable(false).frame(frame(12)).show(ui, |ui| self.side_bar(ui, screen));
         }
         egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(BG)).show(ui, |ui| self.canvas(ui, dt));
-        self.overlays(ui);
+        self.overlays(ui, screen);
 
         // a pause is not a slow frame
         if self.frames.last().is_some_and(|f| (begin - f.0).as_millis() > 250) {
@@ -1515,6 +1683,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.save_now();
+        let _ = store::save(&store::session_file(), &self.session);
     }
 }
 

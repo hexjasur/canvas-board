@@ -248,6 +248,24 @@ impl Gpu {
         })
     }
 
+    /// Same folder, new list: `old[i]` is where item `i` used to be. Keeps what is loaded.
+    pub fn remap(&mut self, old: &[Option<usize>]) {
+        let per = self.pools[0].per_layer();
+        self.pools[0].max_layers = (old.len() as u32).div_ceil(per).clamp(1, self.device.limits().max_texture_array_layers).max(self.pools[0].layers);
+        for p in &mut self.pools {
+            let was = std::mem::replace(&mut p.of, vec![(NONE, 0, 0); old.len()]);
+            let seen: Vec<u64> = p.cells.iter().map(|c| c.1).collect();
+            p.cells.fill((NONE, 0));
+            for (i, o) in old.iter().enumerate() {
+                if let Some(slot) = o.map(|o| was[o]).filter(|s| s.0 != NONE) {
+                    p.of[i] = slot;
+                    p.cells[slot.0 as usize] = (i as u32, seen[slot.0 as usize]);
+                }
+            }
+            p.free = (0..p.cells.len() as u32).rev().filter(|&c| p.cells[c as usize].0 == NONE).collect();
+        }
+    }
+
     /// Drops all thumbnails and makes room for another folder.
     pub fn reset(&mut self, items: usize) {
         self.pools = Self::pools(&self.device, items);

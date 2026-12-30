@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod files;
 mod gpu;
 mod layout;
 mod loader;
 mod media;
+mod similar;
 mod store;
+mod tray;
 mod video;
 mod view;
 
@@ -16,7 +19,10 @@ fn main() -> eframe::Result {
     let mut folder = None;
     let mut stats = false;
     for a in std::env::args_os().skip(1) {
-        if a == "--stats" { stats = true } else { folder = Some(std::path::PathBuf::from(a)) }
+        if a == "--stats" { stats = true } else { folder = std::path::absolute(a).ok() }
+    }
+    if tray::already_running(folder.as_deref()) {
+        return Ok(());
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

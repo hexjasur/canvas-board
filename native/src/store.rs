@@ -57,10 +57,18 @@ impl Default for Board {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
     pub recents: Vec<PathBuf>,
+    pub volume: f64,
+    pub muted: bool,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session { recents: vec![], volume: 0.8, muted: false }
+    }
 }
 
 impl Session {
@@ -77,6 +85,19 @@ fn base(dir: Option<PathBuf>) -> PathBuf {
 
 pub fn session_file() -> PathBuf {
     base(dirs::data_dir()).join("session.json")
+}
+
+/// Folder that a second copy of the program was asked to open.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn hand_over(folder: Option<&Path>) {
+    let _ = save(&base(dirs::data_dir()).join("open.json"), &folder);
+}
+
+pub fn handed_over() -> Option<PathBuf> {
+    let file = base(dirs::data_dir()).join("open.json");
+    let p: Option<PathBuf> = load(&file);
+    let _ = fs::remove_file(file);
+    p.filter(|p| p.is_dir())
 }
 
 pub fn board_file(root: &Path) -> PathBuf {

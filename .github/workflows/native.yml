@@ -1,9 +1,12 @@
 name: Native app (Windows)
 
-# Tests native/ on Windows. Publishes nothing; see native-release.yml for that.
+# Tests native/, builds it, and packs the two files people download: an installer
+# and a portable .zip. They are kept as artifacts of the run. Pushing a tag like
+# native-v0.2.0 also publishes them as a GitHub Release.
 on:
   push:
     branches: ['claude/rust-native']
+    tags: ['native-v*']
     paths: ['native/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
@@ -14,19 +17,20 @@ concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: pwsh
+    working-directory: native
+
 jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: native
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      # desktop Windows has this built in; the server edition used here may not
+      # desktop Windows has this built in; the server edition used here does not
       - run: Install-WindowsFeature Server-Media-Foundation
-        shell: pwsh
       - uses: actions/cache@v4
         with:
           path: |
@@ -34,3 +38,58 @@ jobs:
             native/target
           key: native-test-${{ hashFiles('native/Cargo.lock') }}
       - run: cargo test -- --test-threads=1
+
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: native-release-${{ hashFiles('native/Cargo.lock') }}
+      - run: cargo build --release
+      - name: Installer and portable zip
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("$env:GITHUB_REF" -like 'refs/tags/*' -and "$env:GITHUB_REF" -ne "refs/tags/native-v$version") {
+            throw "The tag does not match version $version in native/Cargo.toml"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress }
+          New-Item -ItemType Directory dist, portable | Out-Null
+          & $nsis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" "-DEXE=target\release\canvas-board-native.exe" "-DOUT=dist\canvas-board-native_${version}_x64-setup.exe" installer.nsi
+          if ($LASTEXITCODE) { throw 'makensis failed' }
+          Copy-Item target\release\canvas-board-native.exe 'portable\Canvas Board.exe'
+          Compress-Archive portable\* "dist\canvas-board-native_${version}_x64-portable.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Install, run, hide to the tray, uninstall
+        run: ./tests/installed.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canvas-board-native
+          path: native/dist/*
+
+  release:
+    needs: [test, package]
+    if: startsWith(github.ref, 'refs/tags/native-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: canvas-board-native
+          path: dist
+      # --latest=false matters: the Tauri app looks for its updates in the latest release
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --latest=false --title "Canvas Board native ${GITHUB_REF_NAME#native-v}" --notes "**setup.exe** installs the app. **portable.zip** runs without installing."
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1533,7 +1533,7 @@ impl App {
                 "{:.0} fps · {cpu:.2} ms cpu · {} tiles drawn · {ready}/{} loaded · {} MB vram",
                 (n - 1) as f32 / span, self.shown, self.items.len(), self.gpu.memory() >> 20
             );
-            chip(ui, full.left_bottom() + egui::vec2(242.0, -44.0), Align2::LEFT_BOTTOM, &text, ACC);
+            chip(ui, full.left_bottom() + egui::vec2(242.0, -76.0), Align2::LEFT_BOTTOM, &text, ACC);
         }
         if self.help {
             const KEYS: &[(&str, &str)] = &[

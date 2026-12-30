@@ -422,6 +422,7 @@ impl App {
     /// Right-click on a tile: acts on the whole selection if the tile is part of it.
     pub(super) fn tile_menu(&mut self, ui: &mut egui::Ui, list: &[usize], screen: Vec2) {
         let Some(&i) = list.first() else { return };
+        no_gaps(ui);
         ui.set_min_width(190.0);
         let one = list.len() == 1;
         ui.label(RichText::new(if one { self.items[i].name.clone() } else { count(list.len(), "file") }).small().color(DIM));
@@ -467,6 +468,7 @@ impl App {
                 ui.close();
             }
             ui.menu_button("Add to tab", |ui| {
+                no_gaps(ui);
                 let tabs: Vec<_> = self.board.tabs.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
                 for (id, name) in tabs.into_iter().chain([("+".into(), "New tab".into())]) {
                     if ui.button(name).clicked() {
@@ -493,6 +495,7 @@ impl App {
 
     /// Right-click on the background.
     pub(super) fn board_menu(&mut self, ui: &mut egui::Ui, screen: Vec2) {
+        no_gaps(ui);
         ui.set_min_width(190.0);
         self.undo_buttons(ui, screen);
         ui.separator();

@@ -61,7 +61,11 @@ pub fn restore(paths: &[PathBuf]) -> Result<(), String> {
         let mut all = trash::os_limited::list().map_err(|e| e.to_string())?;
         // the same path can have been deleted before; the last one is meant
         all.sort_by_key(|t| std::cmp::Reverse(t.time_deleted));
-        let found: Vec<_> = paths.iter().filter_map(|p| all.iter().find(|t| t.original_path() == *p).cloned()).collect();
+        // Windows spells one folder in several ways: letter case, RUNNER~1 for a long name
+        let folder = |p: &Path| p.parent().map(|d| fs::canonicalize(d).unwrap_or(d.to_path_buf()).to_string_lossy().to_lowercase());
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let same = |a: &Path, b: &Path| name(a) == name(b) && folder(a) == folder(b);
+        let found: Vec<_> = paths.iter().filter_map(|p| all.iter().find(|t| same(&t.original_path(), p)).cloned()).collect();
         let missing = paths.len() - found.len();
         trash::os_limited::restore_all(found).map_err(|e| e.to_string())?;
         if missing > 0 { Err(format!("{missing} no longer in the trash")) } else { Ok(()) }

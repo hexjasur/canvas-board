@@ -35,6 +35,7 @@ Tabs and positions are kept in `%APPDATA%\canvas-board-native` either way.
 JPEG, PNG, WebP, GIF (first frame), BMP, TIFF, ICO and SVG are read by the app itself.
 HEIC and AVIF work on Windows when Windows has the extension for them.
 Videos play when Windows has the codec: MP4 and MOV with H.264 always, HEVC, VP9 and AV1 when their extensions are installed.
+The N editions of Windows come without the media components; install Microsoft's Media Feature Pack there first.
 For anything else the viewer offers to open the file in another program.
 
 ## Building

@@ -677,6 +677,7 @@ impl App {
                         self.ask = Some(Ask::RenameTab(id.clone(), name.clone()));
                     }
                     r.context_menu(|ui| {
+                        no_gaps(ui);
                         if ui.button("Rename").clicked() {
                             self.ask = Some(Ask::RenameTab(id.clone(), name.clone()));
                             ui.close();
@@ -722,9 +723,13 @@ impl App {
                 if ui.button("?").on_hover_text("Shortcuts").clicked() {
                     self.help = !self.help;
                 }
-                ui.menu_button("Tools", |ui| self.tool_buttons(ui, screen));
+                ui.menu_button("Tools", |ui| {
+                    no_gaps(ui);
+                    self.tool_buttons(ui, screen);
+                });
                 let recents = self.session.recents.clone();
                 ui.menu_button("Open", |ui| {
+                    no_gaps(ui);
                     if ui.button("Choose a folder…").clicked() {
                         self.pick_folder(PickFor::Open);
                         ui.close();
@@ -755,6 +760,7 @@ impl App {
                 ui.separator();
                 let mut kind = self.kind;
                 egui::ComboBox::from_id_salt("kind").width(70.0).selected_text(["All", "Images", "Videos"][kind as usize]).show_ui(ui, |ui| {
+                    no_gaps(ui);
                     ui.selectable_value(&mut kind, Kind::All, "All");
                     ui.selectable_value(&mut kind, Kind::Images, "Images");
                     ui.selectable_value(&mut kind, Kind::Videos, "Videos");
@@ -779,6 +785,7 @@ impl App {
         let flat = LAYOUTS.iter().find(|l| l.0 == self.board.layout).unwrap_or(&LAYOUTS[0]);
         let now = self.shape.map_or(flat.1.to_string(), |s| format!("{s:?}"));
         egui::ComboBox::from_id_salt("layout").width(84.0).selected_text(now).height(400.0).show_ui(ui, |ui| {
+            no_gaps(ui);
             ui.label(RichText::new("Board  (G)").small().color(DIM));
             for (id, name) in LAYOUTS {
                 if ui.selectable_label(self.shape.is_none() && self.found.is_none() && flat.0 == id, name).clicked() {
@@ -1527,7 +1534,7 @@ impl App {
                 "{:.0} fps · {cpu:.2} ms cpu · {} tiles drawn · {ready}/{} loaded · {} MB vram",
                 (n - 1) as f32 / span, self.shown, self.items.len(), self.gpu.memory() >> 20
             );
-            chip(ui, full.right_top() + egui::vec2(-12.0, 58.0), Align2::RIGHT_TOP, &text, ACC);
+            chip(ui, full.left_bottom() + egui::vec2(242.0, -44.0), Align2::LEFT_BOTTOM, &text, ACC);
         }
         if self.help {
             const KEYS: &[(&str, &str)] = &[
@@ -1707,6 +1714,12 @@ fn style(ctx: &egui::Context) {
         v.selection.stroke = Stroke::new(1.0, ACC);
         v.extreme_bg_color = Color32::from_rgb(24, 24, 29);
     });
+}
+
+/// In menus: a click between two entries would close the menu and do nothing.
+fn no_gaps(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().interact_size.y = 25.0;
 }
 
 fn chip(ui: &egui::Ui, at: Pos2, anchor: Align2, text: &str, color: Color32) {

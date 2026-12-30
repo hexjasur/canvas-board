@@ -11,6 +11,7 @@ mod store;
 mod tray;
 mod video;
 mod view;
+mod window;
 
 use eframe::egui;
 
@@ -24,13 +25,15 @@ fn main() -> eframe::Result {
     if tray::already_running(folder.as_deref()) {
         return Ok(());
     }
+    let size = store::load::<store::Session>(&store::session_file()).size;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Canvas Board")
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(size)
             .with_min_inner_size([820.0, 520.0])
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/128x128.png")).expect("bundled icon")),
         renderer: eframe::Renderer::Wgpu,
+        centered: true,
         ..Default::default()
     };
     eframe::run_native("canvas-board-native", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, folder, stats)))))

@@ -1,6 +1,7 @@
 //! The window: state, input and everything drawn around the tiles.
 
 mod actions;
+mod pictures;
 mod viewer;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -135,6 +136,9 @@ pub struct App {
     announce: bool,
     viewer: Option<Viewer>,
     slideshow: bool,
+    /// file to show on the board after the viewer was closed on it
+    back_to: Option<String>,
+    icons: pictures::Icons,
     ask: Option<Ask>,
     toast: Option<(String, Instant)>,
     frames: Vec<(Instant, f32)>,
@@ -161,6 +165,11 @@ impl App {
         let (tray_tx, tray_events) = channel();
         let tray = Tray::new(&ctx, tray_tx);
         let session: Session = store::load(&store::session_file());
+        #[cfg(windows)]
+        crate::window::center(cc, session.size);
+        if session.maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         let first = folder.or_else(|| session.recents.first().cloned()).filter(|p| p.is_dir());
         let mut app = App {
             gpu: Gpu::new(cc.wgpu_render_state.as_ref().expect("started with the wgpu renderer")),
@@ -224,6 +233,8 @@ impl App {
             announce: false,
             viewer: None,
             slideshow: false,
+            back_to: None,
+            icons: Default::default(),
             ask: None,
             toast: None,
             frames: vec![],
@@ -887,6 +898,9 @@ impl App {
             self.toggle_fullscreen();
         }
         if self.viewer.is_some() {
+            if ctrl(Key::Z) {
+                self.step_back(false, screen);
+            }
             return self.viewer_keys(ui);
         }
         if pressed(Key::Escape) {
@@ -1254,6 +1268,10 @@ impl App {
             });
         }
 
+        if self.viewer.as_ref().is_some_and(|v| v.covers) {
+            self.shown = 0;
+            return;
+        }
         self.tiles(ui, &view, &r, dt);
         if self.shape.is_none() {
             self.labels(ui, rect);
@@ -1518,7 +1536,9 @@ impl App {
         }
         if let Some((text, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 3.0 {
-                chip(ui, full.center_bottom() - egui::vec2(0.0, 44.0), Align2::CENTER_BOTTOM, text, TEXT);
+                // clear of the thumbnails or the video controls
+                let up = if self.viewer.is_some() { 150.0 } else { 44.0 };
+                chip(ui, full.center_bottom() - egui::vec2(0.0, up), Align2::CENTER_BOTTOM, text, TEXT);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
             } else {
                 self.toast = None;
@@ -1543,7 +1563,7 @@ impl App {
                 ("Ctrl+Z   Ctrl+Y", "undo, redo"),
                 ("R", "moved tiles back in place (selected ones, or all)"),
                 ("Shift + click / drag", "select several"),
-                ("double-click, Enter", "open; arrow keys step, Esc closes"),
+                ("double-click, Enter", "open; ? there lists its own shortcuts"),
                 ("Space or middle button + drag", "pan from anywhere"),
                 ("F   0   + -", "fit all, 100%, zoom"),
                 ("G", "folders, flow, timeline, colors"),
@@ -1553,13 +1573,27 @@ impl App {
                 ("Ctrl+A   Ctrl+C   Esc   Del", "select all, copy, clear, remove"),
                 ("F2   F5", "rename, rescan"),
                 ("P   F11", "slideshow, full screen"),
-                ("video: Space  J L  M", "play or pause, 5 s back or on, mute"),
                 ("Alt+1…9", "switch tab"),
                 ("\\   F3   Ctrl+Q", "sidebar, performance numbers, quit"),
             ];
+            const VIEWER: &[(&str, &str)] = &[
+                ("arrows, Space, swipe", "next or previous"),
+                ("Home End   PgUp PgDn", "first, last, ten back or on"),
+                ("wheel   + -", "zoom to the cursor"),
+                ("double-click, 1   0", "100 %, all of it"),
+                ("drag", "move around when enlarged"),
+                ("R   Shift+R   H   V", "turn right, left; mirror; upside down"),
+                ("I   T", "file details, thumbnails"),
+                ("P   F", "slideshow, full screen"),
+                ("Ctrl+C   F2   Del", "copy, rename, trash (Ctrl+Z brings back)"),
+                ("video: Space, click", "play or pause"),
+                ("video: J L   M", "5 s back or on, mute"),
+                ("Esc, swipe down", "close"),
+            ];
+            let keys = if self.viewer.is_some() { VIEWER } else { KEYS };
             let m = egui::Modal::new(egui::Id::unique("help")).show(ui.ctx(), |ui| {
                 egui::Grid::new("keys").spacing([28.0, 7.0]).show(ui, |ui| {
-                    for (k, what) in KEYS {
+                    for (k, what) in keys {
                         ui.label(RichText::new(*k).monospace().color(ACC));
                         ui.label(*what);
                         ui.end_row();
@@ -1611,7 +1645,10 @@ impl App {
         }
         match (answer, ask) {
             (None, ask) => self.ask = Some(ask),
-            (Some(true), Ask::Trash(list)) => self.trash(&list),
+            (Some(true), Ask::Trash(list)) => {
+                self.viewer_leaves(&list);
+                self.trash(&list);
+            }
             (Some(true), Ask::RenameFile(id, name)) => self.rename_file(&id, &name),
             (Some(true), Ask::RenameTab(id, name)) => {
                 self.note("renamed a tab");
@@ -1656,6 +1693,7 @@ impl eframe::App for App {
             // also ends the sound of a video
             self.close_viewer();
             self.save_now();
+            let _ = store::save(&store::session_file(), &self.session);
             if self.stats {
                 println!("tray: hidden");
             }
@@ -1666,6 +1704,17 @@ impl eframe::App for App {
         let begin = Instant::now();
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         self.receive();
+        ui.input(|i| {
+            let v = i.viewport();
+            if v.fullscreen == Some(true) || v.minimized == Some(true) {
+                return;
+            }
+            self.session.maximized = v.maximized == Some(true);
+            if let Some(r) = v.inner_rect.filter(|r| !self.session.maximized && r.width() > 1.0) {
+                let zoom = i.pixels_per_point / v.native_pixels_per_point.unwrap_or(i.pixels_per_point);
+                self.session.size = (r.size() * zoom).into();
+            }
+        });
 
         let full = ui.max_rect();
         let side = if self.sidebar && !self.items.is_empty() { 230.0 } else { 0.0 };
@@ -1677,6 +1726,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(BG)).show(ui, |ui| self.canvas(ui, dt));
         self.overlays(ui, screen);
+        self.back_to_tile(screen);
 
         // a pause is not a slow frame
         if self.frames.last().is_some_and(|f| (begin - f.0).as_millis() > 250) {

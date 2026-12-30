@@ -295,7 +295,7 @@ impl App {
                 let (path, tx, ctx) = (self.items[*i].path.clone(), self.tx.clone(), self.ctx.clone());
                 std::thread::spawn(move || {
                     let made = std::panic::catch_unwind(|| media::decode(&path)).ok().flatten();
-                    let _ = tx.send(made.map_or(Msg::Say("Could not read this picture".into()), |i| Msg::CopyImage(viewer::color_image(i))));
+                    let _ = tx.send(made.map_or(Msg::Say("Could not read this picture".into()), |i| Msg::CopyImage(pictures::color_image(i))));
                     ctx.request_repaint();
                 });
             }

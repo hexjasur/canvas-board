@@ -81,7 +81,8 @@ The desktop app is a static build (`npm run build:desktop`) served by Tauri. It 
 
 - **Undo** (`Ctrl+Z`) for everything, including files that were renamed, moved or sent to the trash; `R` puts moved tiles back in place.
 - **Video playback** in the window, with sound, seeking and speed, through the codecs Windows already has.
-- **Timeline** and **Colors** boards, **Find similar** and **Find copies**, slideshow.
+- **Full viewer**: arrows and swiping, a row of thumbnails, zoom, turning and mirroring, camera details, slideshow, moving GIFs.
+- **Timeline** and **Colors** boards, **Find similar** and **Find copies**.
 - **Rename and move files** from the board; the folder is watched, so changes show up on their own.
 - **Tray icon**, and two ways to get it: an installer (`setup.exe`) or a portable `.zip`.
 

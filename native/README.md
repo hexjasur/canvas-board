@@ -5,18 +5,21 @@ It lives next to the Tauri app and does not change it.
 
 ![Folders laid out as clusters](../docs/native-board.webp)
 
+![The viewer with its row of thumbnails](../docs/native-viewer.webp)
+
 ## What it can do
 
 - **Boards.** Folders, Flow (newest first), Timeline (a cluster per month, by the date a photo was taken) and Colors (by hue). Tabs hold hand-picked tiles. Sphere, Helix, Wall and Cloud show any of them in 3D.
 - **Undo.** `Ctrl+Z` / `Ctrl+Y` for everything: moved tiles, tabs, hidden folders, renamed and moved files, files sent to the trash. `R` puts moved tiles back in place, the selected ones or all of them.
 - **Videos** play inside the window with sound, seeking and speed control. Tiles show a frame and the length. Windows' own codecs do the work, so nothing extra is installed.
+- **Viewer.** Double-click a tile. Arrows, a row of thumbnails, swiping or the side buttons of the mouse step through the board; the next picture is read ahead. Wheel and double-click zoom, `R` turns, `H` and `V` mirror (the file stays as it is), `I` shows size, camera and exposure. GIF, WebP and PNG animations play.
 - **Files.** Rename (`F2`), move by dragging tiles onto a folder in the sidebar, copy to another folder, copy a picture to the clipboard, move to trash. Nothing is ever overwritten.
 - **Find similar** pictures to any tile, and **Find copies**: the same picture saved more than once, also at another size or quality.
-- **Slideshow** (`P`) and full screen (`F11`).
+- **Slideshow** (`P`) from 2 to 20 seconds a picture, and full screen (`F11`).
 - **Live folder.** New, changed and deleted files show up on their own.
 - **Tray** (Windows). Closing the window keeps the app in the tray; quit from its menu or with `Ctrl+Q`. Starting the app again brings the running copy to the front.
 
-Right-click a tile or the background for all of this. `?` lists the shortcuts.
+Right-click a tile or the background for all of this. `?` lists the shortcuts, on the board and in the viewer.
 
 ## Download (Windows)
 
@@ -32,7 +35,7 @@ Tabs and positions are kept in `%APPDATA%\canvas-board-native` either way.
 
 ## Formats
 
-JPEG, PNG, WebP, GIF (first frame), BMP, TIFF, ICO and SVG are read by the app itself.
+JPEG, PNG, WebP, GIF, BMP, TIFF, ICO and SVG are read by the app itself.
 HEIC and AVIF work on Windows when Windows has the extension for them.
 Videos play when Windows has the codec: MP4 and MOV with H.264 always, HEVC, VP9 and AV1 when their extensions are installed.
 The N editions of Windows come without the media components; install Microsoft's Media Feature Pack there first.
@@ -62,8 +65,8 @@ The release is never marked as *latest*, because the Tauri app looks for its own
 | `view.rs` | 2D and 3D cameras over one projection |
 | `gpu.rs`, `tiles.wgsl` | texture pools and the single draw call |
 | `store.rs` | saved tabs, positions, cameras (same JSON as the web app) |
-| `files.rs`, `tray.rs` | changes on disk; tray icon and single instance |
-| `app.rs`, `app/` | window and input; menus and undo in `actions.rs`, viewer in `viewer.rs` |
+| `files.rs`, `tray.rs`, `window.rs` | changes on disk; tray icon and single instance; where the window opens |
+| `app.rs`, `app/` | window and input; menus and undo in `actions.rs`, viewer in `viewer.rs` and `pictures.rs` |
 | `installer.nsi` | the Windows setup |
 
 Tabs made in the Tauri app are picked up the first time a folder is opened; after that the two keep separate files.

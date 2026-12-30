@@ -39,6 +39,16 @@ $pictures = (Resolve-Path ..\docs).Path
 $app = Start-Process $exe -ArgumentList "`"$pictures`"", '--stats' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
 Wait-For 'thumbnails are made' { Said 'all thumbnails' }
 Wait-For 'the window is there' { $app.Refresh(); $app.MainWindowHandle -ne 0 }
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type 'using System; using System.Runtime.InteropServices; public static class Win {
+    [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Box b); }'
+$b = New-Object Win+Box
+[void][Win]::GetWindowRect($app.MainWindowHandle, [ref]$b)
+$w = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+"window $($b.L),$($b.T) to $($b.R),$($b.B) on $w"
+Check 'it opens in the middle' ([math]::Abs($b.L + $b.R - $w.Left - $w.Right) -le 4 -and [math]::Abs($b.T + $b.B - $w.Top - $w.Bottom) -le 4)
+Check 'and clear of the taskbar' ($b.T -ge $w.Top -and $b.B -le $w.Bottom)
 Wait-Idle 'on screen'
 [void]$app.CloseMainWindow()
 Wait-For 'closing the window hides it' { Said 'tray: hidden' }

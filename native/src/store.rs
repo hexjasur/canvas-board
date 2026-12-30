@@ -63,11 +63,17 @@ pub struct Session {
     pub recents: Vec<PathBuf>,
     pub volume: f64,
     pub muted: bool,
+    /// inner size of the window in points, when not maximized
+    pub size: [f32; 2],
+    pub maximized: bool,
+    /// row of thumbnails under an open picture
+    pub strip: bool,
+    pub slide_secs: f32,
 }
 
 impl Default for Session {
     fn default() -> Self {
-        Session { recents: vec![], volume: 0.8, muted: false }
+        Session { recents: vec![], volume: 0.8, muted: false, size: [1440.0, 900.0], maximized: false, strip: true, slide_secs: 4.0 }
     }
 }
 

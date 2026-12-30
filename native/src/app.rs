@@ -873,9 +873,14 @@ impl App {
         if ui.ctx().egui_wants_keyboard_input() || self.ask.is_some() {
             return;
         }
-        let pressed = |k| ui.input(|i| i.key_pressed(k));
-        let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
-        if ctrl && pressed(Key::Q) {
+        // The modifiers held at that very press. Those of the frame are already gone when a
+        // quick Ctrl+Z starts and ends within one slow frame.
+        let combo = |k: Key, test: fn(egui::Modifiers) -> bool| {
+            ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && test(*modifiers))))
+        };
+        let pressed = |k| combo(k, |m| !m.command && !m.alt);
+        let ctrl = |k| combo(k, |m| m.command);
+        if ctrl(Key::Q) {
             return self.quit();
         }
         if pressed(Key::F11) {
@@ -899,28 +904,21 @@ impl App {
             let list = self.picked();
             self.copy(&list);
         }
-        if ctrl {
-            let shift = ui.input(|i| i.modifiers.shift);
-            if pressed(Key::A) {
-                self.select_all();
-            }
-            if pressed(Key::Y) || (pressed(Key::Z) && shift) {
-                self.step_back(true, screen);
-            } else if pressed(Key::Z) {
-                self.step_back(false, screen);
-            }
-            return;
+        if ctrl(Key::A) {
+            self.select_all();
         }
-        if alt {
-            const NUM: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-            if let Some(n) = NUM.iter().position(|&k| pressed(k)) {
-                let id = if n == 0 { Some("all".to_string()) } else { self.board.tabs.get(n - 1).map(|t| t.id.clone()) };
-                if let Some(id) = id {
-                    self.found = None;
-                    self.switch_board(|b| b.active_tab = id, screen);
-                }
+        if ctrl(Key::Y) || combo(Key::Z, |m| m.command && m.shift) {
+            self.step_back(true, screen);
+        } else if ctrl(Key::Z) {
+            self.step_back(false, screen);
+        }
+        const NUM: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        if let Some(n) = NUM.iter().position(|&k| combo(k, |m| m.alt)) {
+            let id = if n == 0 { Some("all".to_string()) } else { self.board.tabs.get(n - 1).map(|t| t.id.clone()) };
+            if let Some(id) = id {
+                self.found = None;
+                self.switch_board(|b| b.active_tab = id, screen);
             }
-            return;
         }
         if pressed(Key::Slash) {
             ui.memory_mut(|m| m.request_focus(egui::Id::unique("search")));
@@ -1083,7 +1081,8 @@ impl App {
         let origin = r.rect.min;
         let local = |p: Pos2| vec2(p.x - origin.x, p.y - origin.y);
         let (scroll, pinch, shift, space, delta, velocity) = ui.input(|i| {
-            (i.smooth_scroll_delta(), i.zoom_delta(), i.modifiers.shift, i.key_down(Key::Space), i.pointer.delta(), i.pointer.velocity())
+            let clicked_with_shift = i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { modifiers, .. } if modifiers.shift));
+            (i.smooth_scroll_delta(), i.zoom_delta(), i.modifiers.shift || clicked_with_shift, i.key_down(Key::Space), i.pointer.delta(), i.pointer.velocity())
         });
         if let Some(p) = r.hover_pos() {
             if scroll.x.abs() > scroll.y.abs() {

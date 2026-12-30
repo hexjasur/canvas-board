@@ -52,6 +52,9 @@ pub(super) enum PickFor {
 
 pub(super) const FOUND: &str = "found";
 
+/// Held while files go to the trash or come back, so that a quick undo waits for the deletion.
+static TRASH: Mutex<()> = Mutex::new(());
+
 fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
@@ -117,6 +120,7 @@ impl App {
         if !s.trashed.is_empty() {
             let (paths, tx, ctx) = (s.trashed.clone(), self.tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
+                let _turn = TRASH.lock();
                 let r = if redo { trash::delete_all(&paths).map_err(|e| e.to_string()) } else { files::restore(&paths) };
                 if let Err(e) = r {
                     let _ = tx.send(Msg::Say(e));
@@ -246,6 +250,7 @@ impl App {
         let paths: Vec<PathBuf> = ids.iter().filter_map(|id| self.index.get(id)).map(|&i| self.items[i].path.clone()).collect();
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
+            let _turn = TRASH.lock();
             let (mut gone, mut error) = (vec![], None);
             for p in paths {
                 match trash::delete(&p) {
